@@ -378,6 +378,20 @@ function SnapMenu({ ctx, sources, kind, disabled, onPick }) {
   })
 }
 
+// Which source the pane's content gate holds, and therefore whether it reads as on.
+//
+// The overlay's own source wins while a snapshot is open, then the pane's pick. A pane that was
+// REMOUNTED (a layout swap, a reload, a zone that parks its panes) has no pick left in React
+// state — and a running watch must not then look switched off, so its own source keeps the gate
+// open. Only a running watch qualifies: a stopped one keeps `source` in /status as its last
+// target, and holding the gate open on that stale pick would unlock screen content for a watch
+// that is over.
+function gateSelectionId(snapSourceId, chosenId, running, watchSourceId) {
+  if (snapSourceId) return snapSourceId
+  if (chosenId) return chosenId
+  return running && watchSourceId ? watchSourceId : ''
+}
+
 // How often the pane re-reads the watched image. It mirrors the Blink-rate setting rather than a
 // fixed clock: a hard-coded interval meant a 5s pick still refreshed on its own 6s rhythm, and
 // manual mode (0) must not poll at all — nothing checks on its own there.
@@ -415,6 +429,9 @@ function PeripheralVisionPane({ ctx }) {
   // backend refuses /preview, /start and /snap/* (and blanks the descriptions in /status)
   // until this lands — a dashboard caller with a valid token would otherwise be a silent
   // second viewer of the screen, watching frames the pane never asked for.
+  // The overlay's own source wins while a snapshot is open; otherwise the watch's pick. Computed
+  // BELOW, where the status query's `running` and the watched source are in scope — see
+  // gateSelectionId() for why a running watch keeps the gate open without a pane-local pick.
   const selectionRef = useRef('')
   const pushSelection = useCallback(
     async id => {
@@ -427,19 +444,6 @@ function PeripheralVisionPane({ ctx }) {
     },
     [ctx]
   )
-  // The overlay's own source wins while a snapshot is open; otherwise the watch's pick.
-  const selectionId = (snap && snap.source && snap.source.id) || (chosen && chosen.id) || ''
-  useEffect(() => {
-    pushSelection(selectionId)
-  }, [selectionId, pushSelection])
-  useEffect(() => {
-    const beat = setInterval(() => pushSelection(selectionRef.current), 10000)
-    return () => {
-      clearInterval(beat)
-      pushSelection('') // pane unmounted → close the gate now, not in 45s
-    }
-  }, [pushSelection])
-  const gateOpen = selectionId !== ''
   const choose = useCallback(
     source => {
       // Publish FIRST so the row previews' very first fetch can't beat the gate open.
@@ -489,6 +493,27 @@ function PeripheralVisionPane({ ctx }) {
   // What the watch is pointed at right now — part of the preview's query key, so a source switch
   // fetches the new source's frame instead of showing the previous one from cache.
   const watchedId = (data.source && data.source.id) || ''
+  // ── the content gate, published ─────────────────────────────────────────────
+  // A running watch keeps the gate open on its OWN source even when this pane instance holds no
+  // pick (see gateSelectionId). Closing the pane still publishes "" — and a watch that is over
+  // publishes "" too, since a running watch is the only thing that can hold it open.
+  const selectionId = gateSelectionId(
+    snap && snap.source && snap.source.id,
+    chosen && chosen.id,
+    running,
+    watchedId
+  )
+  useEffect(() => {
+    pushSelection(selectionId)
+  }, [selectionId, pushSelection])
+  useEffect(() => {
+    const beat = setInterval(() => pushSelection(selectionRef.current), 10000)
+    return () => {
+      clearInterval(beat)
+      pushSelection('') // pane unmounted → close the gate now, not in 45s
+    }
+  }, [pushSelection])
+  const gateOpen = selectionId !== ''
   const preview = useQuery({
     // Keyed on WHAT is watched: switching source must fetch immediately, not reuse the frame
     // cached under a source-agnostic key.

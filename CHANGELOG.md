@@ -3,6 +3,25 @@
 All notable changes to this plugin. Nothing before the first public release was published, so
 `1.0.0` covers the whole plugin as shipped.
 
+## [1.6.1] - 2026-11-28
+
+### Fixed
+- **A watch could report itself off seconds after Start, with no user action.** `on_unload` asks
+  the capture loop to stop by writing `stop_request` in the shared state directory, and only a
+  RUNNING loop consumes it. When the plugin was unloaded while nothing was watching (a reload, a
+  toggle in Capabilities, a profile restart) the file simply stayed there, so the next `POST
+  /start` spawned a loop whose first tick honored a request raised before it existed and died with
+  `stopped: the plugin was unloaded` — the chip and pane then read off while the user had just
+  started a watch. A start is the user's newest intent, so it now discards any request already on
+  disk; a request raised *after* the start still stops the watch, which is the case the file
+  exists for.
+- **Restoring a minimized pane lost the gate, so a running watch came back looking off.** Parking
+  a pane body in a minimized zone unmounts it, and its source pick lived only in React state —
+  after a restore the pane published no selection, `/preview` and `/status` stayed gated, and the
+  pane showed no frame and no descriptions while the watch was up. The gate now falls back to the
+  source `/status` reports whenever the watch is running, so a remounted pane re-opens it; a
+  stopped watch still holds nothing, and closing the pane still clears the gate immediately.
+
 ## [1.6.0] - 2026-11-09
 
 ### Removed

@@ -48,6 +48,40 @@ def test_the_request_is_consumed_exactly_once(shared_state: Path) -> None:
     assert plugin_api._consume_stop_request() is False, "a stale request must not stop a later watch"
 
 
+def test_a_start_outranks_a_leftover_unload_request(
+    shared_state: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An unload with no watch up used to kill the NEXT watch seconds after the user started it.
+
+    ``on_unload`` writes the request file and only the loop consumes it. With nothing running the
+    file just sat there, so the next ``start`` spawned a loop whose first tick honored it and died
+    with "stopped: the plugin was unloaded" — the reported "reports as off" a moment after Start.
+    A start is the user's newest intent, so it discards the request; anything that arrives after
+    the start still stops the watch, which is what the file is for.
+    """
+    monkeypatch.setattr(plugin_api, "release_camera", lambda: None)
+    captured: dict[str, object] = {}
+
+    def fake_run(self) -> None:  # the real loop body, minus capture and a model
+        captured["honored"] = plugin_api._consume_stop_request()
+
+    monkeypatch.setattr(plugin_api._Engine, "_run", fake_run)
+
+    cv.on_unload()  # no watch was running: the request outlived it
+    assert shared_state.exists()
+
+    engine = plugin_api._Engine()
+    engine.start({"id": "monitor-0", "kind": "monitor", "label": "Display 1"}, 5000, 85.0)
+    engine._thread.join(timeout=5)
+
+    assert captured.get("honored") is False, "the fresh watch must not honor an older unload"
+    assert not shared_state.exists(), "the leftover request is discarded, not left to fire later"
+
+    # A request raised AFTER the start is still honored.
+    cv.on_unload()
+    assert plugin_api._consume_stop_request() is True
+
+
 def test_the_loop_honours_the_request_without_capturing_a_frame(
     shared_state: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

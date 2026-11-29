@@ -1835,6 +1835,15 @@ class _Engine:
         # session expired on its next frame). Backends without the feature: no-op.
         _snap_reset()
         self.stop()
+        # A start is the user's newest intent, so it outranks a stop request left over from an
+        # earlier unload. on_unload writes that file, and nothing clears it while no loop is
+        # running to consume it — so an unload followed by a start (the plugin was reloaded, or
+        # unloaded with no watch up) left a request that the FRESH loop honored on its first tick
+        # and died with "stopped: the plugin was unloaded" seconds after the user pressed Start.
+        # Discard it here: a request that arrives AFTER this line still stops the watch, which is
+        # the case it exists for.
+        if _consume_stop_request():
+            _append_log({"ts": time.time(), "event": "stale_stop_request_dropped"})
         _drop_legacy_pin()  # a pin file from an older version is dead weight: routing has no pin
         _WATCH_SESSION["id"] = str(session_id or "")
         route = _route()

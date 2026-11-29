@@ -66,6 +66,29 @@ if (typeof previewRefetchMs === 'function') {
   check('a sub-second pick is clamped to 1s', previewRefetchMs(true, '250') === 1000)
 }
 
+// The gate a MINIMIZED pane holds. Parking a pane's body in a minimized zone unmounts it, so the
+// pick it kept in React state is gone on restore: a running watch has to keep the gate open on the
+// source /status reports, or the pane comes back empty (and reads as off) while the watch runs.
+const gateSelectionId = lift('gateSelectionId')
+check('gateSelectionId exists', typeof gateSelectionId === 'function')
+if (typeof gateSelectionId === 'function') {
+  check(
+    'an open snapshot overlay owns the gate',
+    gateSelectionId('camera-0', 'monitor-1', true, 'window-9') === 'camera-0'
+  )
+  check('a pane pick beats the watch source', gateSelectionId('', 'monitor-1', true, 'window-9') === 'monitor-1')
+  check(
+    'a running watch holds the gate after its pane was remounted',
+    gateSelectionId('', '', true, 'monitor-0') === 'monitor-0'
+  )
+  check('a stopped watch holds nothing', gateSelectionId('', '', false, 'monitor-0') === '')
+  check('nothing running, nothing picked, nothing watched', gateSelectionId('', '', false, '') === '')
+  check(
+    'a running watch with no reported source holds nothing',
+    gateSelectionId('', '', true, '') === ''
+  )
+}
+
 for (const [label, ok, detail] of out) console.log((ok ? 'PASS  ' : 'FAIL  ') + label + (detail ? `   [${detail}]` : ''))
 const passed = out.filter(([, ok]) => ok).length
 console.log(`\n${passed}/${out.length} checks passed`)
@@ -103,3 +126,20 @@ def test_the_watched_image_is_keyed_on_its_source_and_follows_the_blink_rate() -
     assert "refetchInterval: running ? 6000 : false" not in pane
     assert "queryKey: [ID, 'preview', 'watch', watchedId]" in pane
     assert "const watchedId = (data.source && data.source.id)" in pane
+
+
+def test_the_gate_is_published_from_the_running_watch_not_only_from_pane_state() -> None:
+    """A minimized zone parks the pane body, so its pick is gone on restore.
+
+    The gate must then be published from the watch /status reports, or a running watch came back
+    with an empty pane and a chip reading "off" — the pane looked switched off while it was up.
+    """
+    pane = PANE.read_text(encoding="utf-8")
+
+    # Wired to the helper rather than the old pane-state-only expression.
+    assert "const selectionId = gateSelectionId(" in pane
+    assert "(snap && snap.source && snap.source.id) || (chosen && chosen.id) || ''" not in pane
+    # The call site still passes the watch's own source and its running flag.
+    assert "    running,\n    watchedId\n  )" in pane
+    # Closing the pane must still close the gate, TTL aside.
+    assert "pushSelection('') // pane unmounted" in pane
