@@ -3,6 +3,20 @@
 All notable changes to this plugin. Nothing before the first public release was published, so
 `1.0.0` covers the whole plugin as shipped.
 
+## [2.2.0] - 2026-12-21
+
+### Changed
+- **Capture / Control is a stacked badge, and the lit side follows the obround's ends.** The
+  label is now its own rounded box (8 px radius, stroke + faint fill, 28 px tall) with
+  **Capture** stacked over **Control** (uppercase micro text) instead of one inline line with a
+  colon. The User / Model switch keeps the 999 px obround outline with no gap between the
+  options; the active side no longer draws a second detached pill: `:first-child.is-on` gets
+  `border-radius: 999px 0 0 999px` and `:last-child.is-on` `0 999px 999px 0`, so its outer end is
+  concentric with the outline (outer radius 14 px − border 1 − padding 2 = 11 px = half the
+  22 px option height) and its inner edge is a straight line at the middle. Active hover keeps
+  the accent fill; keyboard focus gets its own accent outline. README wording updated; version
+  bumped to 2.2.0.
+
 ## [2.1.0] - 2026-12-21
 
 ### Changed

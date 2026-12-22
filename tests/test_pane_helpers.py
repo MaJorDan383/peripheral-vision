@@ -233,7 +233,17 @@ def test_the_snapshot_tools_carry_capture_control() -> None:
 
     assert "const snapshotsState = (status.data || {}).model_snapshots" in pane
     assert "ctx.rest('/model_snapshots', { method: 'POST', body: { enabled: next } })" in pane
-    assert "className: 'hermes-pv-capture-label', children: 'Capture control:'" in pane
+    assert "className: 'hermes-pv-capture-label'," in pane
+    assert "jsx('span', { children: 'Capture' })" in pane
+    assert "jsx('span', { children: 'Control' })" in pane
+    assert "children: 'Capture control:'" not in pane, 'the label is a stacked badge now, no inline colon line'
+    # The badge is its own rounded box; the switch is an obround with no gap, and the lit
+    # side follows the outline at its outer end while staying straight-edged at the middle.
+    assert "border-radius:8px;border:1px solid var(--ui-stroke-secondary)" in pane
+    assert "gap:0;height:1.75rem;padding:2px;border-radius:999px" in pane
+    assert ".hermes-pv-capture-opt:first-child.is-on{border-radius:999px 0 0 999px}" in pane
+    assert ".hermes-pv-capture-opt:last-child.is-on{border-radius:0 999px 999px 0}" in pane
+    assert ".hermes-pv-capture-opt:focus-visible{outline:2px solid var(--ui-accent)" in pane
     assert "className: 'hermes-pv-capture-switch'" in pane
     assert "'aria-label': 'capture control — who may capture: user or model'" in pane
     assert "hermes-pv-capture-opt${modelSnapshotsOn ? '' : ' is-on'}" in pane

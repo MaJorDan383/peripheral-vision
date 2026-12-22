@@ -825,7 +825,14 @@ function SnapshotTools({ ctx }) {
         // Same neutralisation as the snapshot buttons: the lane's own gap spaces them.
         style: { marginInlineStart: 0 },
         children: [
-          jsx('span', { className: 'hermes-pv-capture-label', children: 'Capture control:' }),
+          // Stacked "Capture" over "Control" in its own small rounded badge.
+          jsxs('span', {
+            className: 'hermes-pv-capture-label',
+            children: [
+              jsx('span', { children: 'Capture' }),
+              jsx('span', { children: 'Control' })
+            ]
+          }),
           jsxs('span', {
             className: 'hermes-pv-capture-switch',
             role: 'group',
@@ -1672,13 +1679,17 @@ const CHIP_CSS = `
 .hermes-pv-tab-accent{font-weight:700;color:var(--ui-accent)}
 .hermes-pv-snap-tools{display:inline-flex;align-items:center;gap:inherit}
 .hermes-pv-capture{display:inline-flex;align-items:center;gap:8px;white-space:nowrap}
-.hermes-pv-capture-label{font-size:0.625rem;font-weight:600;letter-spacing:.085em;text-transform:uppercase;color:var(--ui-text-tertiary)}
-.hermes-pv-capture-switch{display:inline-flex;align-items:center;gap:2px;height:1.75rem;padding:2px;border-radius:999px;border:1px solid var(--ui-stroke-secondary);background:color-mix(in srgb,var(--ui-text-primary) 4%,transparent)}
-.hermes-pv-capture-opt{display:inline-flex;align-items:center;justify-content:center;gap:4px;height:100%;padding:0 9px;border:0;border-radius:999px;background:transparent;font-size:0.6875rem;font-weight:600;letter-spacing:.01em;line-height:1;white-space:nowrap;color:var(--ui-text-tertiary);cursor:pointer;transition:color .16s ease,background-color .16s ease,box-shadow .16s ease}
+.hermes-pv-capture-label{display:inline-flex;flex-direction:column;align-items:center;justify-content:center;height:1.75rem;padding:0 7px;border-radius:8px;border:1px solid var(--ui-stroke-secondary);background:color-mix(in srgb,var(--ui-text-primary) 4%,transparent);font-size:0.5625rem;font-weight:600;line-height:1.05;letter-spacing:.09em;text-transform:uppercase;color:var(--ui-text-tertiary)}
+.hermes-pv-capture-label>span{display:block}
+.hermes-pv-capture-switch{display:inline-flex;align-items:center;gap:0;height:1.75rem;padding:2px;border-radius:999px;border:1px solid var(--ui-stroke-secondary);background:color-mix(in srgb,var(--ui-text-primary) 4%,transparent)}
+.hermes-pv-capture-opt{display:inline-flex;align-items:center;justify-content:center;gap:4px;height:100%;padding:0 9px;border:0;border-radius:0;background:transparent;font-size:0.6875rem;font-weight:600;letter-spacing:.01em;line-height:1;white-space:nowrap;color:var(--ui-text-tertiary);cursor:pointer;transition:color .16s ease,background-color .16s ease,box-shadow .16s ease}
 .hermes-pv-capture-opt .codicon{font-size:0.8125rem;line-height:1}
 .hermes-pv-capture-opt:hover{color:var(--ui-text-primary);background:transparent}
+.hermes-pv-capture-opt:first-child.is-on{border-radius:999px 0 0 999px}
+.hermes-pv-capture-opt:last-child.is-on{border-radius:0 999px 999px 0}
 .hermes-pv-capture-opt.is-on{color:var(--ui-accent);background:color-mix(in srgb,var(--ui-accent) 14%,transparent);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--ui-accent) 38%,transparent),0 1px 2px rgb(0 0 0/.22)}
 .hermes-pv-capture-opt.is-on:hover{color:var(--ui-accent);background:color-mix(in srgb,var(--ui-accent) 18%,transparent)}
+.hermes-pv-capture-opt:focus-visible{outline:2px solid var(--ui-accent);outline-offset:1px}
 `
 
 function VisionChip({ ctx, showPane, hidePane }) {
