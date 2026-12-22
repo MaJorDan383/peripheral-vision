@@ -110,10 +110,11 @@ INJECT_MODE_ENV = "PV_VISION_INJECT_MODE"
 INJECT_MODES = ("always", "on_change", "on_mention", "tool_only")
 DEFAULT_INJECT_MODE = "on_mention"
 
-# ── Model snapshots hand-over ───────────────────────────────────────────────
-# The composer's "Model snapshots" toggle writes this file; the agent-half snapshot tool
-# (__init__.py::snapshot_tool) reads it and refuses while it says off. Off by default — the
-# snapshot ability is handed to the model only when the user switches the toggle on.
+# ── Capture control: who may capture (User | Model) ─────────────────────────
+# The composer's Capture control capsule (User / Model) writes this file through
+# POST /model_snapshots; the agent-half snapshot tool (__init__.py::snapshot_tool) reads it
+# and refuses while it says off (User). Default: User — the snapshot ability is handed to
+# the model only when the user picks Model.
 # Kept equal to __init__.MODEL_SNAPSHOTS_FILE; the two halves must not import each other.
 MODEL_SNAPSHOTS_FILE = "model_snapshots"
 MODEL_SNAPSHOTS_PATH = STATE_DIR / MODEL_SNAPSHOTS_FILE
@@ -971,7 +972,7 @@ def _save_inject_mode(mode: str) -> None:
 
 
 def _model_snapshots_enabled() -> bool:
-    """True while the user has handed the snapshot tool over to the model (the composer toggle)."""
+    """True while Capture control is set to Model (the composer's User/Model capsule)."""
     try:
         raw = MODEL_SNAPSHOTS_PATH.read_text(encoding="utf-8")
     except OSError:
@@ -980,14 +981,14 @@ def _model_snapshots_enabled() -> bool:
 
 
 def _model_snapshots_state() -> dict[str, bool]:
-    """What /status publishes for the composer's hand-over toggle."""
+    """What /status publishes for Capture control (enabled = Model holds the ability)."""
     return {"enabled": _model_snapshots_enabled()}
 
 
 def _save_model_snapshots(enabled: bool) -> None:
-    """Persist the hand-over toggle (one-line text, atomic swap: the agent half reads this
-    file on every tool call). Both states are written — an explicit off is a decision the
-    user can see, not the absence of one."""
+    """Persist Capture control (one-line text, atomic swap: the agent half reads this file on
+    every tool call). Both states are written — an explicit User is a decision the user can
+    see, not the absence of one."""
     _write_text_atomic(MODEL_SNAPSHOTS_PATH, "on\n" if enabled else "off\n")
 
 
@@ -2811,11 +2812,12 @@ async def post_inject_mode(payload: dict[str, Any] = Body(default={})) -> dict[s
 
 @router.post("/model_snapshots")
 async def post_model_snapshots(payload: dict[str, Any] = Body(default={})) -> dict[str, Any]:
-    """Hand the snapshot tool over to the model — or take the ability back.
+    """Capture control: switch the snapshot ability between User and Model.
 
-    The composer toggle beside the + button posts here; the agent-half tool reads the file
-    and refuses while it says off. ``enabled`` must be a real boolean: anything else is a
-    refusal, not a truthy guess (a typo must never hand the ability over).
+    The composer's Capture control capsule (User / Model) posts here — Model is
+    ``{"enabled": true}``; the agent-half tool reads the file and refuses while it says User.
+    ``enabled`` must be a real boolean: anything else is a refusal, not a truthy guess (a
+    typo must never hand the ability over).
     """
     enabled = payload.get("enabled")
     if not isinstance(enabled, bool):
@@ -2823,7 +2825,7 @@ async def post_model_snapshots(payload: dict[str, Any] = Body(default={})) -> di
     try:
         _save_model_snapshots(enabled)
     except OSError as exc:
-        return {"ok": False, "error": f"could not persist the model-snapshots toggle: {exc}"}
+        return {"ok": False, "error": f"could not persist Capture control: {exc}"}
     return {"ok": True, "model_snapshots": _model_snapshots_state()}
 
 

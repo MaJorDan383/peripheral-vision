@@ -24,8 +24,8 @@ Rules that keep this from being a nuisance:
     also come from the MODEL: its own snapshot-tool call is recorded as a model-sourced
     mention (see ``snapshot_tool``) and licenses injection for MODEL_MENTION_TTL_S;
   * the model may invoke the snapshot tool itself (``peripheral_vision_snapshot``) ONLY
-    while the user has handed that ability over with the "Model snapshots" toggle beside
-    the + button in the composer (off by default — a grant, never a default);
+    while the user has set Capture control to Model — the User/Model capsule beside the +
+    button in the composer (User is the default — a grant, never a default);
   * cap the text (the docs' spill path truncates anyway) and never raise —
     a broken state file must never slow down or break a turn.
 """
@@ -77,9 +77,9 @@ INJECT_MODE_FILE = "inject_mode"
 RECHARGE_SECONDS = 600.0
 
 # --- the model's snapshot hand-over ---------------------------------------------------------
-# The user hands the snapshot tool over to the model with the "Model snapshots" toggle in
-# the composer (dashboard/plugin_api.py POST /model_snapshots writes this file). No file —
-# or anything but a plain ON — means the ability has NOT been handed over: the tool refuses.
+# The user hands the snapshot tool over to the model by picking Model in the composer's
+# Capture control capsule (dashboard/plugin_api.py POST /model_snapshots writes this file).
+# No file — or anything but a plain ON — means Capture control is on User: the tool refuses.
 MODEL_SNAPSHOTS_FILE = "model_snapshots"
 # Written when the model itself reaches for the screen through the snapshot tool. In
 # on_mention mode that record is the mention: the model is the source of the mention, and a
@@ -216,11 +216,11 @@ def _mentions_screen(message: Any) -> bool:
 # --- the model's snapshot hand-over, and a model-sourced mention ---------------------------
 
 def model_snapshots_enabled() -> bool:
-    """True when the user has handed the snapshot tool over to the model.
+    """True when Capture control is set to Model — the user has handed the snapshot tool over.
 
-    The composer's "Model snapshots" toggle writes the state file (POST /model_snapshots in
-    the backend). No file, or anything other than a plain ON, means not handed over — the
-    ability is a grant from the user, never a default."""
+    The composer's Capture control capsule (User / Model) writes the state file (POST
+    /model_snapshots in the backend). No file, or anything other than a plain ON, means
+    Capture control is on User — the ability is a grant from the user, never a default."""
     try:
         raw = (_STATE_DIR / MODEL_SNAPSHOTS_FILE).read_text(encoding="utf-8")
     except OSError:
@@ -359,8 +359,8 @@ def build_context(
         _warn_once(
             "tool_only",
             "peripheral-vision: injected mode is 'tool_only' — no ambient screen context rides "
-            "turns; the model sees the screen only via peripheral_vision_snapshot while the "
-            "user has switched on 'Model snapshots'",
+            "turns; the model sees the screen only via peripheral_vision_snapshot while "
+            "Capture control is set to Model",
         )
         return None
 
@@ -389,12 +389,12 @@ def build_context(
 
 
 # --- the model's snapshot tool --------------------------------------------------------------
-# A live-view tool the model can invoke itself, handed over by the user's "Model snapshots"
-# toggle (off by default). It captures the source the user chose to watch and returns the
-# frame as a native image part; calling it also records a model-sourced mention, which is
-# what lets on_mention mode work when the model — not the user's message — points at the
-# screen. The capture backend is the same platform module the watch uses, imported lazily
-# so this half stays importable in a bare interpreter.
+# A live-view tool the model can invoke itself, handed over by picking Model in the
+# composer's Capture control capsule (User is the default). It captures the source the user
+# chose to watch and returns the frame as a native image part; calling it also records a
+# model-sourced mention, which is what lets on_mention mode work when the model — not the
+# user's message — points at the screen. The capture backend is the same platform module the
+# watch uses, imported lazily so this half stays importable in a bare interpreter.
 
 SNAPSHOT_TOOL_SCHEMA = {
     "name": SNAPSHOT_TOOL_NAME,
@@ -403,8 +403,8 @@ SNAPSHOT_TOOL_SCHEMA = {
         "Peripheral Vision (the display, application window or camera currently watched) and "
         "see the image natively. Use it when the user asks you to look at their screen or when "
         "you need to check what is on it right now. It only works while a Peripheral Vision "
-        "watch is running AND the user has switched on 'Model snapshots' — the hand-over "
-        "toggle beside the + button in the composer; a refusal says which one is missing, so "
+        "watch is running AND the user has set Capture control to Model — the User/Model "
+        "switch beside the + button in the composer; a refusal says which one is missing, so "
         "tell the user instead of retrying. Optionally crop the frame with rect (fractions "
         "0..1, x/y from the top-left). In the 'on mention' sharing mode, calling this tool "
         "counts as your own mention of the screen: the latest description then keeps riding "
@@ -522,15 +522,15 @@ def _model_snapshot_png(img: Any, rect: Optional[dict[str, float]]) -> tuple[str
 def snapshot_tool(args: Any = None, session_id: str = "", **_: Any) -> Any:
     """The model-facing snapshot tool: a fresh frame of the watched source, seen natively.
 
-    Permission is the user's hand-over toggle ('Model snapshots') — off unless switched on.
+    Permission is the user's Capture control setting ('Model') — User (the default) refuses.
     A call records a model-sourced mention, so on_mention mode lets the model be the one
     pointing at the screen. Refusals are plain ``{error}`` JSON that say what is missing."""
     payload = args if isinstance(args, dict) else {}
     if not model_snapshots_enabled():
         return _tool_error(
-            "Model snapshots are off: the user has not handed the snapshot tool over. Ask "
-            "them to switch on 'Model snapshots' beside the + button in the composer, then "
-            "call this tool again.",
+            "Capture control is set to User: the user has not handed the snapshot tool over. "
+            "Ask them to switch Capture control to Model beside the + button in the composer, "
+            "then call this tool again.",
             needs_handover=True,
         )
     # The model reaching for the screen is itself a mention: record it before the capture,
@@ -644,8 +644,8 @@ def register(ctx) -> None:  # noqa: ANN001 - host-provided context object
     except Exception:  # pragma: no cover - defensive
         logger.warning("peripheral-vision: could not register hook", exc_info=True)
     try:
-        # The model-facing live-view tool. Always registered; the user's "Model snapshots"
-        # toggle decides whether a call is allowed (off by default — a hand-over, not a default).
+        # The model-facing live-view tool. Always registered; the composer's Capture control
+        # decides whether a call is allowed (User is the default — a hand-over, not a default).
         ctx.register_tool(
             name=SNAPSHOT_TOOL_NAME,
             toolset="peripheral_vision",
@@ -653,7 +653,7 @@ def register(ctx) -> None:  # noqa: ANN001 - host-provided context object
             handler=snapshot_tool,
             description=(
                 "Live view: snapshot the watched screen source for the model "
-                "(requires the user's 'Model snapshots' hand-over toggle)."
+                "(requires Capture control set to Model)."
             ),
             emoji="📸",
         )

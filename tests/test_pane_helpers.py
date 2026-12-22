@@ -224,20 +224,35 @@ def test_snapshot_sources_are_fetched_on_demand() -> None:
     assert "'asking the backend…'" in pane
 
 
-def test_the_snapshot_tools_carry_the_model_handover_toggle() -> None:
-    """"Model snapshots" is the user handing the snapshot ability to the model: a labelled
-    pill beside the snapshot buttons, off by default, reading the backend's /status and
-    posting POST /model_snapshots. Its label says the ability has been handed over when on."""
+def test_the_snapshot_tools_carry_capture_control() -> None:
+    """Capture control — the User / Model capsule beside the snapshot buttons: who may capture.
+    User (the default) keeps snapshots to the user's buttons; Model hands the snapshot tool to
+    the model. A fully rounded two-segment pill with a person glyph for User and the assistant
+    glyph for Model (no padlocks), reading /status model_snapshots and POSTing the change."""
     pane = PANE.read_text(encoding="utf-8")
 
     assert "const snapshotsState = (status.data || {}).model_snapshots" in pane
     assert "ctx.rest('/model_snapshots', { method: 'POST', body: { enabled: next } })" in pane
-    assert "hermes-pv-handoff${modelSnapshotsOn ? ' is-on' : ''}" in pane
-    assert "'Model snapshots: handed over' : 'Model snapshots: off'" in pane
-    assert "'aria-pressed': modelSnapshotsOn" in pane
-    assert ".hermes-pv-handoff.is-on{" in pane
-    # The injection-mode tooltips now name the model's snapshot tool / mention source.
+    assert "className: 'hermes-pv-capture-label', children: 'Capture control:'" in pane
+    assert "className: 'hermes-pv-capture-switch'" in pane
+    assert "'aria-label': 'capture control — who may capture: user or model'" in pane
+    assert "hermes-pv-capture-opt${modelSnapshotsOn ? '' : ' is-on'}" in pane
+    assert "hermes-pv-capture-opt${modelSnapshotsOn ? ' is-on' : ''}" in pane
+    assert "jsx('span', { children: 'User' })" in pane
+    assert "jsx('span', { children: 'Model' })" in pane
+    assert "jsx(Codicon, { name: 'account', size: '0.8125rem' })" in pane
+    assert "jsx(Codicon, { name: 'copilot', size: '0.8125rem' })" in pane
+    assert "name: modelSnapshotsOn ? 'unlock' : 'lock'" not in pane, "padlock glyphs are gone"
+    assert ".hermes-pv-capture-switch{display:inline-flex" in pane
+    assert "border-radius:999px" in pane
+    assert ".hermes-pv-capture-opt.is-on{" in pane
+    # Clicking the already-lit side, or clicking mid-flight, does not POST again.
+    assert "if (handoffPick !== null || next === modelSnapshotsOn) {" in pane
+    assert "'Capture control: User — only your buttons can take snapshots" in pane
+    assert "'Capture control: Model — hand the snapshot tool to the model" in pane
+    # The injection-mode tooltips name the snapshot tool / mention source / Capture control.
     assert "the model sees the screen only through its snapshot tool" in pane
+    assert "only while Capture control is set to Model" in pane
     assert "or the model’s own snapshot-tool call" in pane
 
 

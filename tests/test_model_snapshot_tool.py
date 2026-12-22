@@ -1,7 +1,7 @@
 """The model's own snapshot tool: hand-over gate, capture result, and the model-sourced mention.
 
 The tool is the snapshot ability handed to the model: it works only while the user's
-"Model snapshots" toggle (POST /model_snapshots in the backend) is on, snapshots the source
+Capture control set to Model (POST /model_snapshots in the backend) is on, snapshots the source
 the watch is watching, and returns the frame as a native image part. Invoking it records a
 model-sourced mention, which is what lets on_mention mode work when the model — not the
 user's message — points at the screen.
@@ -106,7 +106,7 @@ def test_no_toggle_means_no_ability(state: Path, fake_capture) -> None:
     result = cv.snapshot_tool({})
     payload = _error_of(result)
     assert payload.get("needs_handover") is True
-    assert "Model snapshots" in payload["error"]
+    assert "Capture control" in payload["error"]
     assert fake_capture == [], "a refused call must never touch the capture backend"
 
 
@@ -298,4 +298,4 @@ def test_register_announces_the_snapshot_tool() -> None:
     assert tool["schema"]["name"] == "peripheral_vision_snapshot"
     assert tool["handler"] is cv.snapshot_tool
     # The schema advertises the hand-over so the model knows what a refusal means.
-    assert "Model snapshots" in tool["schema"]["description"]
+    assert "Capture control" in tool["schema"]["description"]

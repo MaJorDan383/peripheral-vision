@@ -123,7 +123,7 @@ const INJECT_HINT = {
   on_mention:
     'only when your message — or the model’s own snapshot-tool call — points at the screen, e.g. “look at my screen”',
   tool_only:
-    'never ambient — the model sees the screen only through its snapshot tool, and only while you have handed it over'
+    'never ambient — the model sees the screen only through its snapshot tool, and only while Capture control is set to Model'
 }
 // Where the current value comes from, named so the tooltip can say it.
 const INJECT_SOURCE = {
@@ -544,9 +544,10 @@ function SnapshotTools({ ctx }) {
     refetchInterval: 2500
   })
   const snapSupported = Boolean((status.data || {}).snap)
-  // The hand-over: whether the user has given the snapshot tool to the model. The backend
-  // persists it (POST /model_snapshots) and /status is the authority — the pick below is only
-  // optimistic while the POST is in flight, then the status refetch shows the saved value.
+  // Capture control: who holds the snapshot ability — the user or the model. The backend
+  // persists the choice (POST /model_snapshots) and /status is the authority; the pick below
+  // is only optimistic while the POST is in flight, then the status refetch shows the saved
+  // value. Default: User (the model gets nothing until the user picks Model).
   const queryClient = useQueryClient()
   const [handoffPick, setHandoffPick] = useState(null)
   const snapshotsState = (status.data || {}).model_snapshots
@@ -554,6 +555,9 @@ function SnapshotTools({ ctx }) {
     handoffPick !== null ? handoffPick : Boolean(snapshotsState && snapshotsState.enabled)
   const changeHandoff = useCallback(
     async next => {
+      if (handoffPick !== null || next === modelSnapshotsOn) {
+        return
+      }
       haptic('tap')
       setHandoffPick(next)
       try {
@@ -561,7 +565,7 @@ function SnapshotTools({ ctx }) {
         if (result && result.ok === false) {
           host.notify({
             kind: 'warning',
-            message: `Peripheral Vision — ${result.error || 'could not change model snapshots'}`
+            message: `Peripheral Vision — ${result.error || 'could not change capture control'}`
           })
           return
         }
@@ -572,7 +576,7 @@ function SnapshotTools({ ctx }) {
         setHandoffPick(null)
       }
     },
-    [ctx, queryClient]
+    [ctx, queryClient, handoffPick, modelSnapshotsOn]
   )
 
   // The content gate for an overlay opened here: the overlay's source is published before
@@ -813,31 +817,69 @@ function SnapshotTools({ ctx }) {
         disabled: !snapSupported || snapBusy,
         onPick: openSnap
       }),
-      // The hand-over toggle: the snapshot tool is the user's to grant. Off by default; the
-      // label says the ability has been handed to the model when it is on.
-      jsx(Tip, {
-        label: modelSnapshotsOn
-          ? 'The model holds the snapshot tool: it may snapshot the watched source itself. Click to take the ability back.'
-          : 'Hand the snapshot tool over to the model: it may snapshot the watched source on its own. Off: only your buttons can.',
-        children: jsx(Button, {
-          type: 'button',
-          variant: 'ghost',
-          size: 'xs',
-          'aria-pressed': modelSnapshotsOn,
-          'aria-label': modelSnapshotsOn
-            ? 'model snapshots handed over to the model — click to take back'
-            : 'model snapshots off — click to hand the snapshot tool to the model',
-          className: `hermes-pv-handoff${modelSnapshotsOn ? ' is-on' : ''}`,
-          // Same neutralisation as the snapshot buttons: the lane's own gap spaces them.
-          style: { marginInlineStart: 0 },
-          onClick: () => changeHandoff(!modelSnapshotsOn),
-          children: [
-            jsx(Codicon, { name: modelSnapshotsOn ? 'unlock' : 'lock', size: '0.875rem' }),
-            jsx('span', {
-              children: modelSnapshotsOn ? 'Model snapshots: handed over' : 'Model snapshots: off'
-            })
-          ]
-        })
+      // Capture control — who may capture: User (the default — only your buttons) or Model
+      // (the snapshot tool is handed to the model). A two-segment capsule: the lit side is
+      // who holds the ability, with the icons that say who (account / copilot).
+      jsxs('span', {
+        className: 'hermes-pv-capture',
+        // Same neutralisation as the snapshot buttons: the lane's own gap spaces them.
+        style: { marginInlineStart: 0 },
+        children: [
+          jsx('span', { className: 'hermes-pv-capture-label', children: 'Capture control:' }),
+          jsxs('span', {
+            className: 'hermes-pv-capture-switch',
+            role: 'group',
+            'aria-label': 'capture control — who may capture: user or model',
+            children: [
+              jsx(
+                Tip,
+                {
+                  label: modelSnapshotsOn
+                    ? 'Capture control: User — only your buttons can take snapshots (click to take the ability back from the model).'
+                    : 'Capture control: User — only your buttons can take snapshots; the model is refused.',
+                  children: jsx(Button, {
+                    type: 'button',
+                    variant: 'ghost',
+                    size: 'xs',
+                    'aria-pressed': !modelSnapshotsOn,
+                    'aria-label': 'capture control: user',
+                    className: `hermes-pv-capture-opt${modelSnapshotsOn ? '' : ' is-on'}`,
+                    style: { marginInlineStart: 0 },
+                    onClick: () => changeHandoff(false),
+                    children: [
+                      jsx(Codicon, { name: 'account', size: '0.8125rem' }),
+                      jsx('span', { children: 'User' })
+                    ]
+                  })
+                },
+                'pv-capture-user'
+              ),
+              jsx(
+                Tip,
+                {
+                  label: modelSnapshotsOn
+                    ? 'Capture control: Model — the model holds the snapshot tool and may snapshot the watched source itself.'
+                    : 'Capture control: Model — hand the snapshot tool to the model: it may snapshot the watched source on its own.',
+                  children: jsx(Button, {
+                    type: 'button',
+                    variant: 'ghost',
+                    size: 'xs',
+                    'aria-pressed': modelSnapshotsOn,
+                    'aria-label': 'capture control: model',
+                    className: `hermes-pv-capture-opt${modelSnapshotsOn ? ' is-on' : ''}`,
+                    style: { marginInlineStart: 0 },
+                    onClick: () => changeHandoff(true),
+                    children: [
+                      jsx(Codicon, { name: 'copilot', size: '0.8125rem' }),
+                      jsx('span', { children: 'Model' })
+                    ]
+                  })
+                },
+                'pv-capture-model'
+              )
+            ]
+          })
+        ]
       }),
       // The live snapshot overlay: a feed of the chosen source with a drag-to-crop
       // selection. Snap closes it first, then hands the PNG to the chat input.
@@ -1629,10 +1671,14 @@ const CHIP_CSS = `
 .hermes-pv-tab-title{display:inline-flex;align-items:baseline;gap:.28em;font-weight:600;letter-spacing:.012em;white-space:nowrap}
 .hermes-pv-tab-accent{font-weight:700;color:var(--ui-accent)}
 .hermes-pv-snap-tools{display:inline-flex;align-items:center;gap:inherit}
-.hermes-pv-handoff{display:inline-flex;align-items:center;gap:5px;height:var(--composer-control-size,2.25rem);padding:0 10px;border-radius:999px;border:1px solid var(--ui-stroke-secondary);font-size:0.6875rem;font-weight:600;letter-spacing:.01em;line-height:1;white-space:nowrap;color:var(--ui-text-tertiary)}
-.hermes-pv-handoff:hover{color:var(--ui-text-primary);border-color:var(--ui-stroke-secondary)}
-.hermes-pv-handoff .codicon{font-size:0.875rem;line-height:1}
-.hermes-pv-handoff.is-on{color:var(--ui-accent);border-color:color-mix(in srgb,var(--ui-accent) 45%,transparent);background:color-mix(in srgb,var(--ui-accent) 12%,transparent)}
+.hermes-pv-capture{display:inline-flex;align-items:center;gap:8px;white-space:nowrap}
+.hermes-pv-capture-label{font-size:0.625rem;font-weight:600;letter-spacing:.085em;text-transform:uppercase;color:var(--ui-text-tertiary)}
+.hermes-pv-capture-switch{display:inline-flex;align-items:center;gap:2px;height:1.75rem;padding:2px;border-radius:999px;border:1px solid var(--ui-stroke-secondary);background:color-mix(in srgb,var(--ui-text-primary) 4%,transparent)}
+.hermes-pv-capture-opt{display:inline-flex;align-items:center;justify-content:center;gap:4px;height:100%;padding:0 9px;border:0;border-radius:999px;background:transparent;font-size:0.6875rem;font-weight:600;letter-spacing:.01em;line-height:1;white-space:nowrap;color:var(--ui-text-tertiary);cursor:pointer;transition:color .16s ease,background-color .16s ease,box-shadow .16s ease}
+.hermes-pv-capture-opt .codicon{font-size:0.8125rem;line-height:1}
+.hermes-pv-capture-opt:hover{color:var(--ui-text-primary);background:transparent}
+.hermes-pv-capture-opt.is-on{color:var(--ui-accent);background:color-mix(in srgb,var(--ui-accent) 14%,transparent);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--ui-accent) 38%,transparent),0 1px 2px rgb(0 0 0/.22)}
+.hermes-pv-capture-opt.is-on:hover{color:var(--ui-accent);background:color-mix(in srgb,var(--ui-accent) 18%,transparent)}
 `
 
 function VisionChip({ ctx, showPane, hidePane }) {

@@ -3,6 +3,24 @@
 All notable changes to this plugin. Nothing before the first public release was published, so
 `1.0.0` covers the whole plugin as shipped.
 
+## [2.1.0] - 2026-12-21
+
+### Changed
+- **The snapshot hand-over is now Capture control — a User / Model capsule.** The composer's
+  lone padlock pill is replaced by a two-segment capsule labelled **Capture control:** (small
+  uppercase micro-label) with **User** (account glyph) and **Model** (copilot glyph): the lit
+  segment is who may take snapshots. **User** is the default (only the user's buttons can
+  capture); picking **Model** posts `POST /model_snapshots {enabled: true}` (API and
+  `/status.model_snapshots` state unchanged) and hands the snapshot tool to the model. The
+  active side is an accent-lit, ringed, fully rounded segment inside a 999 px capsule; the idle
+  side stays quiet; clicking the active side is a no-op (plus an in-flight `handoffPick` guard);
+  each side has its own tooltip. The padlock glyphs are gone.
+- **Wording everywhere says Capture control**: the tool schema/description, the refusal JSON
+  (`Capture control is set to User…`), the `tool_only` warning, the `/model_snapshots` route and
+  `/status` docstrings, README (feature list, injection-mode table, Snapshots section, security
+  notes) and tests. Internal names stay (`model_snapshots` file/route/status key — the hand-over
+  is still a model-only grant).
+
 ## [2.0.0] - 2026-12-21
 
 ### Removed
