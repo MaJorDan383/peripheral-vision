@@ -125,21 +125,26 @@ def test_interval_route_persists_a_pane_pick(sandbox) -> None:
     assert api._interval_state(False) == {"ms": 5000, "source": "pane"}
 
 
-def test_manual_is_zero_and_junk_is_refused(sandbox) -> None:
-    ok = asyncio.run(api.post_interval({"interval_ms": 0}))
-    assert ok["ok"] is True
-    assert ok["interval"]["ms"] == 0
-    assert (sandbox.tmp / "interval").read_text(encoding="utf-8").strip() == "0"
-    for bad in (123, -5, "abc", None, 700_000):
-        refused = asyncio.run(api.post_interval({"interval_ms": bad}))
-        assert refused["ok"] is False, bad
-    assert (sandbox.tmp / "interval").read_text(encoding="utf-8").strip() == "0", "refusals must not touch the file"
+def test_zero_is_refused_now_that_manual_is_retired(sandbox) -> None:
+    """Manual (0) is no longer a rhythm: snapshots live in the composer, so a watch always
+    keeps a blink rate and the route refuses 0 like any other junk."""
+    refused = asyncio.run(api.post_interval({"interval_ms": 0}))
+    assert refused["ok"] is False
+    assert "500" in refused["error"]
+    assert not (sandbox.tmp / "interval").exists(), "a refused pick must not write the file"
+    for bad in (123, 0, -5, "abc", None, 700_000):
+        assert asyncio.run(api.post_interval({"interval_ms": bad}))["ok"] is False, bad
+    # The floor itself is a valid choice.
+    ok = asyncio.run(api.post_interval({"interval_ms": 500}))
+    assert ok["ok"] is True and ok["interval"]["ms"] == 500
+    assert (sandbox.tmp / "interval").read_text(encoding="utf-8").strip() == "500"
 
 
 def test_interval_falls_back_to_default_without_a_file(sandbox) -> None:
     assert api._interval_state(False) == {"ms": api.DEFAULT_INTERVAL_MS, "source": "default"}
+    # A file saved while manual existed is no longer a mode: it reads as the default.
     (sandbox.tmp / "interval").write_text("0\n", encoding="utf-8")
-    assert api._interval_state(False) == {"ms": 0, "source": "pane"}
+    assert api._interval_state(False) == {"ms": api.DEFAULT_INTERVAL_MS, "source": "default"}
 
 
 # ── snapshot sessions ────────────────────────────────────────────────────────
@@ -290,12 +295,40 @@ def test_a_different_watched_camera_is_refused(sandbox, monkeypatch) -> None:
     assert sandbox.abort.calls == 1, "a camera pick still aborts an in-flight probe"
 
 
+def test_a_cold_camera_snap_asks_for_the_fast_preview_mode(sandbox, monkeypatch) -> None:
+    """The overlay's camera feed is a preview: when the snapshot session opens the camera
+    itself it asks for the fast live-preview mode, while a camera the watch already holds keeps
+    its own mode (never renegotiated under a running watch). Displays never carry the hint."""
+    seen: list[dict] = []
+
+    def spy(source):
+        seen.append(source)
+        return _frame(1920, 1080)
+
+    monkeypatch.setattr(api, "_grab", spy)
+    monkeypatch.setattr(api, "_source_from_id", lambda sid: _camera(0))
+    monkeypatch.setattr(api, "capture_camera_open", lambda: False)
+    started = asyncio.run(api.post_snap_start({"source_id": "camera-0"}))
+    assert started["ok"] is True
+    assert seen[0].get("snap_preview") is True and seen[0]["id"] == "camera-0"
+
+    seen.clear()
+    monkeypatch.setattr(api, "capture_camera_open", lambda: True)
+    asyncio.run(api.post_snap_start({"source_id": "camera-0"}))
+    assert "snap_preview" not in seen[0], "a held-open camera keeps its own mode"
+
+    seen.clear()
+    monkeypatch.setattr(api, "_source_from_id", lambda sid: _monitor(sid))
+    asyncio.run(api.post_snap_start({"source_id": "monitor-1"}))
+    assert "snap_preview" not in seen[0], "a display grab carries no camera hint"
+
+
 # ── /status ──────────────────────────────────────────────────────────────────
 
 
 def test_status_carries_interval_and_the_snap_marker(sandbox, monkeypatch) -> None:
     class _Running:
-        interval_ms = 0
+        interval_ms = 2000
 
         @staticmethod
         def status() -> dict:
@@ -305,7 +338,23 @@ def test_status_carries_interval_and_the_snap_marker(sandbox, monkeypatch) -> No
     monkeypatch.setattr(api, "_watch_intake", lambda: {})
     payload = asyncio.run(api.get_status())
     assert payload["snap"] is True
-    assert payload["interval"] == {"ms": 0, "source": "engine"}
+    assert payload["interval"] == {"ms": 2000, "source": "engine"}
+
+
+def test_status_reports_the_floor_not_a_stale_manual_engine(sandbox, monkeypatch) -> None:
+    """A watch that started while manual still existed holds 0; /status reports the rhythm
+    a restart would take instead of a mode the pane no longer offers."""
+    class _Legacy:
+        interval_ms = 0
+
+        @staticmethod
+        def status() -> dict:
+            return {"running": True}
+
+    monkeypatch.setattr(api, "ENGINE", _Legacy())
+    monkeypatch.setattr(api, "_watch_intake", lambda: {})
+    payload = asyncio.run(api.get_status())
+    assert payload["interval"] == {"ms": api.DEFAULT_INTERVAL_MS, "source": "engine"}
 
 
 def test_status_reaps_an_idle_session(sandbox, monkeypatch) -> None:
@@ -401,6 +450,29 @@ def test_a_camera_stays_live_and_its_snap_re_grabs(sandbox, monkeypatch) -> None
     assert grabs.calls == 3, "every camera poll is a fresh frame"
     result = asyncio.run(api.post_snap({"session_id": started["session_id"]}))
     assert result["ok"] is True and grabs.calls == 4, "a camera snap grabs its own fresh frame"
+
+
+def test_a_camera_feed_is_a_lighter_preview_than_a_display_still(sandbox, monkeypatch) -> None:
+    """The webcam overlay polls every 500 ms, so its feed is re-encoded per poll while a
+    display's still is encoded once and replayed. A camera frame wider than the camera feed
+    cap is downscaled for the wire; the display still keeps the full 1920 preview width."""
+    big = _frame(1920, 1080)
+    monkeypatch.setattr(api, "capture_camera_open", lambda: False)
+    monkeypatch.setattr(api, "_grab", lambda source: big)
+
+    monkeypatch.setattr(api, "_source_from_id", lambda sid: _camera(0))
+    started = asyncio.run(api.post_snap_start({"source_id": "camera-0"}))
+    assert started["ok"] is True
+    frame = started["frame"]
+    assert (frame["width"], frame["height"]) == (1280, 720)
+    assert api.SNAP_CAMERA_PREVIEW_WIDTH < api.SNAP_PREVIEW_WIDTH
+    polled = api._snap_frame_payload()
+    assert (polled["width"], polled["height"]) == (1280, 720)
+
+    monkeypatch.setattr(api, "_source_from_id", lambda sid: _monitor(sid))
+    still = asyncio.run(api.post_snap_start({"source_id": "monitor-1"}))
+    assert still["ok"] is True
+    assert (still["frame"]["width"], still["frame"]["height"]) == (1920, 1080)
 
 
 # ── the last-frame fallback ──────────────────────────────────────────────────

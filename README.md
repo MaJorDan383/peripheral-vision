@@ -17,7 +17,7 @@ Peripheral Vision is a plugin for [Hermes](https://hermes-agent.nousresearch.com
   `auxiliary.vision` model when Hermes reports that one cannot see
 - **Pre-LLM context injection** — adds live descriptions to a turn through the `pre_llm_call` hook, gated by the inject mode (picked in the pane, or `PV_VISION_INJECT_MODE`) so a screen that has not moved does not pay for itself on every turn
 - **Desktop pane** — shows a live preview with monitor/window/camera picker and vision model candidates
-- **Manual snapshots** — two always-visible buttons in the composer, right of its **+** button: a camera frame, or a drag-cropped screenshot of a display or window, lands in the message input ready to send
+- **Snapshots** — two always-visible buttons in the composer, right of its **+** button: a camera frame, or a drag-cropped screenshot of a display or window, lands in the message input ready to send; their source menus show the same live preview thumbnails as the pane's picker
 - **Model snapshots** — the model can invoke the snapshot tool (`peripheral_vision_snapshot`) itself to see the watched source, only after you hand the ability over with the **Model snapshots** toggle beside the + button; in `on_mention` mode the model's own tool call counts as the mention
 
 ## Platform support
@@ -231,7 +231,7 @@ choose a display, window, or camera in the desktop pane. The pane shows:
 3. **Camera picker** — switch between connected cameras; software cameras (a phone's virtual camera, headset feeds, broadcast filters) stay hidden behind a **Show virtual cameras** tick in that list
 4. **Vision candidates** — read-only list of models in your config that can see, shown when the session model cannot
 5. **Inject picker** ("Rides your turns") — when fresh readings are shared; see [Injection modes](#injection-modes)
-6. **Blink rate** — how often the watch checks for changes; on **manual** the watch stops checking on its own — the snapshot buttons beside **+** in the composer stay available either way; see [Snapshots](#snapshots)
+6. **Blink rate** — how often the watch checks for changes (every 1s / 2s / 5s / 10s — every watched source always keeps a rhythm); snapshots from the composer buttons are on demand at any rate; see [Snapshots](#snapshots)
 7. **Status** — live status of the capture engine, frame count, source info
 
 Once a source is selected, descriptions are injected into Hermes context before a response,
@@ -267,18 +267,28 @@ would save nothing.
 
 ### Snapshots
 
-Two **snapshot buttons** sit in the composer directly right of its **+** button, always visible
-whatever the Blink rate is set to: one button with a camera icon (a camera frame) and one with
+Two **snapshot buttons** sit in the composer directly right of its **+** button, always visible:
+one button with a camera icon (a camera frame) and one with
 a screen-crop icon (a screenshot). Each button first pops the matching source list — cameras for
-the camera button; displays and application windows for the screen button — and picking a source
-opens a live view where you drag out the area to keep. Snapping crops at the source's full
+the camera button; displays and application windows for the screen button — with the same live
+preview thumbnail on every row that the pane's picker shows (a window's live frame, or its last
+frame while minimized; a quiet virtual camera is never opened for one) — and picking a source
+opens a live view where you drag out the area to keep. The crop view opens at once: the dialog
+is already on screen while a webcam is still waking ("opening the camera…"), and the first
+frame the start route returns becomes the feed's first image instead of a second roundtrip.
+Snapping crops at the source's full
 resolution, saves a PNG under the plugin's state directory (`snaps/`), and stages it into the
 chat **message input**, ready to send like any other image. No drag? The whole frame is taken.
 The folder holds the crop you just took and the one before it — nothing older, so a session of
 retakes can't fill the disk, and the image in the input rides the response's own bytes rather
-than the file. A pick of the Blink rate (including **manual**, which stops the watch checking on
-its own) is applied to a running watch without a restart. The crop view is fed at
-up to 1920 px wide while the crop itself is cut from the full-resolution capture, so the image
+than the file. A pick of the Blink rate is applied to a running watch without a restart; there
+is no manual rhythm — a watch always keeps blinking, and snapshots are on demand. The crop view
+is fed at up to 1920 px wide for a display/window still, while a camera's live feed is a lighter
+1280 px preview re-encoded each poll (the poll itself is 500 ms), and the crop itself is cut
+from the full-resolution capture — a display/window still at its resolution, a webcam from a
+fresh frame at its live mode (a camera the snapshot opened is given its fast full-HD MJPG
+preview mode instead of the watch's slow still-capture mode, so opening is faster and the feed
+keeps up; a camera a watch already holds keeps the watch's mode) — so the image
 that reaches the input stays sharp from a 4K display; and if a live capture fails — a minimized
 window whose surface has gone blank, a camera that hands out no frame — the snapshot answers
 with the **last frame captured** for that source, labelled with its age. Restoring a minimized window while its crop

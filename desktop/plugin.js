@@ -20,11 +20,11 @@
  * built-in default.
  *
  * Two snapshot buttons sit in the composer's leading lane, directly right of the app's "+"
- * button, always visible in every mode (the Blink-rate "manual" pick only stops the backend
- * from checking on its own). One lists cameras, the other displays and application windows;
- * each pops its source list, opens a live view, and the drag selection is saved to disk and
- * staged into the chat INPUT through the app's own paste route — a synthetic paste the
- * composer cannot tell from ⌘V, so no desktop change and no clipboard takeover is involved.
+ * button, always visible. One lists cameras, the other displays and application windows;
+ * each pops its source list (with the live previews the pane's picker shows), opens a live
+ * view, and the drag selection is saved to disk and staged into the chat INPUT through the
+ * app's own paste route — a synthetic paste the composer cannot tell from ⌘V, so no desktop
+ * change and no clipboard takeover is involved.
  *
  * Backend: /api/plugins/peripheral-vision/* (dashboard/plugin_api.py).
  *
@@ -93,12 +93,13 @@ const SNAP_SESSION = atom(null)
 // unmounted): with a live pane its gate effect already follows SNAP_SESSION.
 const PANE_LIVE = atom(false)
 
+// The watch's rhythm. There is no "manual" entry: the snapshot buttons live in the composer
+// now, so a watched source always keeps its own blink rate.
 const INTERVALS = [
   { value: '1000', label: 'every 1s' },
   { value: '2000', label: 'every 2s' },
   { value: '5000', label: 'every 5s' },
-  { value: '10000', label: 'every 10s' },
-  { value: '0', label: 'manual' }
+  { value: '10000', label: 'every 10s' }
 ]
 
 // Every selectable source, listed together: displays, application windows and
@@ -242,6 +243,89 @@ function PreviewRow({ source, selected, onSelect, ctx }) {
   return jsx(SourceRow, { source, selected, onSelect, preview: isQuietCamera ? undefined : preview })
 }
 
+// One composer-menu row with the live thumbnail the pane's picker shows: /preview?source_id=…
+// serves any listed source the same way the picker's rows use it (a window's live frame — a
+// minimized one's last frame — a display's contents, a camera's feed) on the shared
+// [ID,'preview',id] query cache, so a source previewed in one surface is already cached for
+// the other. A quiet camera is never opened for a thumbnail.
+function SnapMenuItem({ source, ctx, onPick }) {
+  const isQuietCamera = source.kind === 'camera' && source.quiet
+  const preview = useQuery({
+    queryKey: [ID, 'preview', source.id],
+    queryFn: () => ctx.rest(`/preview?source_id=${encodeURIComponent(source.id)}&width=320`),
+    staleTime: 20000,
+    refetchInterval: false,
+    enabled: Boolean(source.id) && !isQuietCamera
+  })
+  const kind = source.kind || 'monitor'
+  const size = source.width && source.height ? `${source.width}×${source.height}` : 'size unknown'
+  const detail =
+    kind === 'window'
+      ? `${size} · ${source.exe || source.class || 'application'}${source.minimized ? ' · minimized' : ''}`
+      : kind === 'camera'
+        ? `${size}${source.default ? ' · OS default' : ''}${source.readable === false ? ' · not readable' : ''}`
+        : `${size} · ${source.device}`
+  const shot = preview && preview.data && preview.data.ok ? preview.data.data_url : null
+  const shotNote = shot && preview.data.waiting ? preview.data.waiting : 'live preview'
+  const failed =
+    preview && !shot && (preview.isError || (preview.data && preview.data.ok === false))
+      ? String(
+          (preview.error && preview.error.message) || (preview.data && preview.data.error) || 'no preview'
+        )
+      : null
+  return jsxs(DropdownMenuItem, {
+    onSelect: () => onPick(source),
+    children: [
+      jsxs('span', {
+        className: 'flex min-w-0 flex-1 flex-col',
+        children: [
+          jsxs('span', {
+            className: 'flex min-w-0 items-center gap-1 font-medium',
+            children: [
+              // Inline truncation: the app's compiled ``truncate`` class also carries a
+              // ``flex: 1`` rule, which a row's label/detail column must not inherit.
+              jsx('span', {
+                style: { overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' },
+                children: source.label
+              }),
+              source.primary
+                ? jsx('span', { className: 'text-(--ui-text-tertiary)', children: '· primary' })
+                : null,
+              (kind === 'window' || kind === 'camera') && source.badge
+                ? jsx('span', { className: 'text-(--ui-text-tertiary)', children: `· ${source.badge}` })
+                : null
+            ]
+          }),
+          jsx('span', {
+            className: 'text-(--ui-text-quaternary)',
+            style: { overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' },
+            children: detail
+          })
+        ]
+      }),
+      shot
+        ? jsx('img', {
+            src: shot,
+            alt: preview.data.waiting ? 'last frame (minimized)' : 'live preview',
+            title: shotNote,
+            className: 'shrink-0 rounded border border-(--ui-stroke-secondary) object-cover',
+            style: { ...THUMB, backgroundColor: 'rgba(0, 0, 0, 0.2)' }
+          })
+        : preview
+          ? jsx('span', {
+              title: failed || 'capturing…',
+              className: cn(
+                'flex shrink-0 items-center justify-center rounded border border-(--ui-stroke-secondary) text-[10px] text-(--ui-text-quaternary)',
+                failed ? '' : 'animate-pulse'
+              ),
+              style: THUMB,
+              children: failed ? 'no frame' : ''
+            })
+          : null
+    ]
+  })
+}
+
 // One kind of source inside the flat picker list: a small header, its rows, and an
 // optional empty-state / footnote.
 function SourceSection({ title, sources, chosen, onSelect, ctx, empty, foot }) {
@@ -351,23 +435,7 @@ function SnapMenu({ ctx, sources, kind, disabled, onPick }) {
         `pv-snap-${text}`
       )
     )
-  const item = source =>
-    rows.push(
-      jsxs(
-        DropdownMenuItem,
-        {
-          onSelect: () => onPick(source),
-          children: [
-            jsx('span', { children: source.label }),
-            jsx('span', {
-              className: 'text-(--ui-text-quaternary)',
-              children: ` · ${source.width}×${source.height}${source.minimized ? ' · minimized' : ''}`
-            })
-          ]
-        },
-        source.id
-      )
-    )
+  const item = source => rows.push(jsx(SnapMenuItem, { source, ctx, onPick }, source.id))
   if (camera) {
     header('Cameras')
     cameras.forEach(item)
@@ -448,6 +516,9 @@ function SnapshotTools({ ctx }) {
   const [snapError, setSnapError] = useState('')
   const snapBoxRef = useRef(null)
   const snapDragRef = useRef(null)
+  // Monotonic id per /snap/start open: only the newest open may clear snapBusy, and a cancel
+  // during the opening moment is visible to the late answer (see openSnap / stopSnap).
+  const openSeqRef = useRef(0)
 
   // The source list the two menus pick from: the same query key the pane's picker reads, so
   // React Query serves both from one cache. enabled: false keeps camera enumeration out of
@@ -533,12 +604,17 @@ function SnapshotTools({ ctx }) {
     }
   }, [hostId, pushSelection])
 
-  // The crop overlay's live feed (only while the overlay is open).
+  // The crop overlay's live feed. Only a session can be polled; while the overlay is still
+  // opening (the atom is up, /snap/start has not answered) there is nothing to ask for yet.
+  // The start route's first frame is seeded into this query's cache by openSnap, so the
+  // first image is on screen immediately and no duplicate first /snap/frame fetch fires.
+  const feedSession = snap && snap.session_id ? snap.session_id : ''
   const snapFrame = useQuery({
-    queryKey: [ID, 'snapframe', snap ? snap.session_id : 'none'],
-    queryFn: () => ctx.rest(`/snap/frame?session_id=${encodeURIComponent(snap.session_id)}`),
-    enabled: Boolean(snap),
-    refetchInterval: snap ? 500 : false
+    queryKey: [ID, 'snapframe', feedSession || 'opening'],
+    queryFn: () => ctx.rest(`/snap/frame?session_id=${encodeURIComponent(feedSession)}`),
+    enabled: Boolean(feedSession),
+    staleTime: 800,
+    refetchInterval: feedSession ? 500 : false
   })
   const frameData = snapFrame.data || {}
   const frameUrl = frameData.ok && frameData.data_url ? frameData.data_url : null
@@ -547,47 +623,82 @@ function SnapshotTools({ ctx }) {
   // shown; only a camera is a live feed.
   const snapStill = Boolean(snap) && snap.kind !== 'camera'
 
+  // Open the overlay FIRST, then let /snap/start do the slow part (waking a webcam takes a
+  // second or so) while the dialog is already on screen with its opening placeholder. The
+  // first frame the start route returns becomes the feed's first image through the seed.
+  // `mine` is the overlay instance this open owns: a cancel or a newer pick replaces the
+  // atom, and a late answer then closes the session it made instead of resurrecting the UI.
   const openSnap = useCallback(
     async source => {
       haptic('tap')
+      const seq = openSeqRef.current + 1
+      openSeqRef.current = seq
+      const mine = {
+        session_id: '',
+        label: source.label,
+        kind: source.kind || '',
+        source,
+        host: hostId
+      }
+      SNAP_SESSION.set(mine)
       setSnapError('')
       setSnapSel(null)
       setSnapBusy(true)
       // The overlay's source becomes the gate's selection before /snap/start checks it
-      // (the pane's selectionId effect only runs after the atom set below, i.e. too late for
+      // (the pane's selectionId effect only runs after the atom set above, i.e. too late for
       // this call).
       await pushSelection(source.id)
       try {
         const result = await ctx.rest('/snap/start', { method: 'POST', body: { source_id: source.id } })
-        if (!result || result.ok === false) {
-          const why = (result && result.error) || 'could not open the snapshot'
-          setSnapError(why)
-          host.notify({ kind: 'warning', message: `Peripheral Vision — ${why}` })
+        const stillMine = SNAP_SESSION.get() === mine
+        if (result && result.ok !== false) {
+          if (!stillMine) {
+            // Closed (or replaced) while the device opened: close the session just made.
+            ctx.rest('/snap/stop', { method: 'POST', body: { session_id: result.session_id } }).catch(() => {})
+            return
+          }
+          if (result.frame && result.frame.ok) {
+            queryClient.setQueryData([ID, 'snapframe', result.session_id], result.frame)
+          }
+          SNAP_SESSION.set({
+            session_id: result.session_id,
+            label: (result.source && result.source.label) || source.label,
+            kind: (result.source && result.source.kind) || source.kind || '',
+            source,
+            host: hostId
+          })
           return
         }
-        SNAP_SESSION.set({
-          session_id: result.session_id,
-          label: (result.source && result.source.label) || source.label,
-          kind: (result.source && result.source.kind) || source.kind || '',
-          source,
-          host: hostId
-        })
+        const why = (result && result.error) || 'could not open the snapshot'
+        if (!stillMine) return
+        SNAP_SESSION.set(null)
+        if (!PANE_LIVE.get()) pushSelection('')
+        setSnapError(why)
+        host.notify({ kind: 'warning', message: `Peripheral Vision — ${why}` })
       } catch (err) {
         const why = String((err && err.message) || err)
+        if (SNAP_SESSION.get() === mine) {
+          SNAP_SESSION.set(null)
+          if (!PANE_LIVE.get()) pushSelection('')
+        }
         setSnapError(why)
         host.notify({ kind: 'warning', message: `Peripheral Vision — ${why}` })
       } finally {
-        setSnapBusy(false)
+        if (openSeqRef.current === seq) setSnapBusy(false)
       }
     },
-    [ctx, hostId, pushSelection]
+    [ctx, hostId, pushSelection, queryClient]
   )
 
   const stopSnap = useCallback(() => {
+    // A close during the opening moment: bump the sequence so the late start answer knows it
+    // was cancelled (and closes the session it made).
+    openSeqRef.current += 1
     const held = snap
     SNAP_SESSION.set(null)
     setSnapSel(null)
     setSnapError('')
+    setSnapBusy(false)
     if (!PANE_LIVE.get()) pushSelection('')
     if (held && held.session_id) {
       // Let the backend close the session (and its camera) — nothing waits for it.
@@ -784,7 +895,13 @@ function SnapshotTools({ ctx }) {
                         : jsx('div', {
                             className:
                               'flex h-44 items-center justify-center px-4 text-center text-xs text-(--ui-text-quaternary)',
-                            children: frameNote || 'waiting for a frame…'
+                            children:
+                              frameNote ||
+                              (!snap.session_id
+                                ? snap.kind === 'camera'
+                                  ? 'opening the camera…'
+                                  : 'capturing the frame…'
+                                : 'waiting for a frame…')
                           }),
                       snapSel
                         ? jsx('div', {
@@ -853,8 +970,8 @@ function gateSelectionId(snapSourceId, chosenId, running, watchSourceId) {
 }
 
 // How often the pane re-reads the watched image. It mirrors the Blink-rate setting rather than a
-// fixed clock: a hard-coded interval meant a 5s pick still refreshed on its own 6s rhythm, and
-// manual mode (0) must not poll at all — nothing checks on its own there.
+// fixed clock: a hard-coded interval meant a 5s pick still refreshed on its own 6s rhythm. A
+// non-positive value never polls (guards an old saved 0 from the manual era).
 function previewRefetchMs(running, intervalMs) {
   if (!running) return false
   const ms = Number(intervalMs)
@@ -867,7 +984,7 @@ function PeripheralVisionPane({ ctx }) {
   const [pickerOpen, setPickerOpen] = useState(false)
   const [showVirtual, setShowVirtual] = useState(false)
   const [chosen, setChosen] = useState(null)
-  // The Blink-rate pick: optimistic while its POST is in flight; '0' is manual snapshots.
+  // The Blink-rate pick: optimistic while its POST is in flight; '' until then.
   const [intervalPick, setIntervalPick] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
@@ -936,11 +1053,10 @@ function PeripheralVisionPane({ ctx }) {
   const injectState = data.inject_mode || null
   const injectMode = injectPick || (injectState && injectState.mode) || 'on_mention'
   const injectOrigin = injectPick ? 'pane' : (injectState && injectState.source) || 'default'
-  // The blink rate — pane pick > backend state > default; '0' = manual (the backend checks
-  // nothing on its own then; the composer's snapshot tools are always available either way).
+  // The blink rate — pane pick > backend state > default. No manual mode: the snapshot
+  // tools are on demand in the composer, so the watch always keeps a rhythm.
   const intervalState = data.interval || null
   const intervalMs = intervalPick || (intervalState ? String(intervalState.ms) : '5000')
-  const snapshotsSupported = Boolean(data.snap)
   // The chat on screen — peripheral vision describes frames with ITS model.
   const focusedSessionId = useValue(host.state.focusedSessionId)
   const activeSessionId = useValue(host.state.activeSessionId)
@@ -1070,7 +1186,7 @@ function PeripheralVisionPane({ ctx }) {
     [ctx, queryClient]
   )
 
-  // The interval pick (0 = manual): applied to a running watch within a tick and
+  // The interval pick: applied to a running watch within a tick and
   // persisted for the next one — no restart anywhere.
   const changeInterval = useCallback(
     async value => {
@@ -1175,7 +1291,7 @@ function PeripheralVisionPane({ ctx }) {
           jsx('span', { children: 'Blink rate:' }),
           jsx(Tip, {
             label:
-              'How often the watch looks for changes. Manual checks nothing on its own — the snapshot buttons beside + in the composer capture on demand.',
+              'How often the watch looks for changes. Snapshots stay on demand — the buttons beside + in the composer capture whenever you click them.',
             children: jsx(Select, {
               value: intervalMs,
               onValueChange: changeInterval,
@@ -1183,7 +1299,7 @@ function PeripheralVisionPane({ ctx }) {
                 className: 'h-6 w-28 text-xs',
                 'aria-label': 'blink rate',
                 children: [jsx(SelectValue, {}), jsx(SelectContent, {
-                  children: (snapshotsSupported ? INTERVALS : INTERVALS.filter(option => option.value !== '0')).map(option =>
+                  children: INTERVALS.map(option =>
                     jsx(SelectItem, { value: option.value, children: option.label }, option.value)
                   )
                 })]
@@ -1695,10 +1811,10 @@ export default {
     })
 
     // The snapshot tools live in the composer's leading lane — the row that starts with the
-    // app's "+" button — so they are always visible in every mode, not only when the pane's
-    // Blink rate is "manual". (The host gives the composer its two-row card while any plugin
-    // control is in this lane.) One contribution holds both buttons and their overlay; the
-    // wrapper's CSS gap inherits the lane's own gap, so the pair is evenly spaced after "+".
+    // app's "+" button — so they are always visible. (The host gives the composer its two-row
+    // card while any plugin control is in this lane.) One contribution holds both buttons and
+    // their overlay; the wrapper's CSS gap inherits the lane's own gap, so the pair is evenly
+    // spaced after "+".
     ctx.register({
       id: 'snap',
       area: 'composer.leading',

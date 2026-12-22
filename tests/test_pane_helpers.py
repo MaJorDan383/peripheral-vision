@@ -239,3 +239,49 @@ def test_the_snapshot_tools_carry_the_model_handover_toggle() -> None:
     # The injection-mode tooltips now name the model's snapshot tool / mention source.
     assert "the model sees the screen only through its snapshot tool" in pane
     assert "or the model’s own snapshot-tool call" in pane
+
+
+
+def test_the_blink_rate_has_no_manual_option_left() -> None:
+    """Manual was only there to hold the snapshot buttons; they live in the composer now, so
+    the dropdown is just the rhythms and nothing in the plugin still gates on it."""
+    pane = PANE.read_text(encoding="utf-8")
+    assert "{ value: '0', label: 'manual' }" not in pane
+    assert "snapshotsSupported" not in pane
+    assert "INTERVALS.map(option =>" in pane
+    assert "Manual checks nothing on its own" not in pane
+    assert (
+        "Snapshots stay on demand — the buttons beside + in the composer capture whenever you click them."
+        in pane
+    )
+
+
+def test_composer_snapshot_menus_show_the_pane_picker_previews() -> None:
+    """Every row in the composer's camera/screen menus carries the same live thumbnail the
+    pane's picker shows (/preview?source_id=…&width=320 on the shared preview query cache,
+    THUMB sized), so a window pick reads as a window and not just a label."""
+    pane = PANE.read_text(encoding="utf-8")
+    assert "function SnapMenuItem({ source, ctx, onPick }) {" in pane
+    assert "queryKey: [ID, 'preview', source.id]," in pane
+    assert "ctx.rest(`/preview?source_id=${encodeURIComponent(source.id)}&width=320`)" in pane
+    assert "const item = source => rows.push(jsx(SnapMenuItem, { source, ctx, onPick }, source.id))" in pane
+    # The pane's SourceRow wording/badges (window exe + minimized, camera badges).
+    assert "${size} · ${source.exe || source.class || 'application'}" in pane
+    assert "style: { ...THUMB, backgroundColor: 'rgba(0, 0, 0, 0.2)' }" in pane
+
+
+def test_the_snapshot_overlay_opens_at_once_and_seeds_its_first_frame() -> None:
+    """A webcam takes a second or so to wake, so the overlay is put up BEFORE /snap/start —
+    the dialog lands with 'opening the camera…' — and the start route's first frame is seeded
+    into the feed query cache instead of paying another /snap/frame roundtrip. A cancel during
+    the opening still closes the session the late answer made."""
+    pane = PANE.read_text(encoding="utf-8")
+    assert "SNAP_SESSION.set(mine)" in pane
+    assert pane.index("SNAP_SESSION.set(mine)") < pane.index("const result = await ctx.rest('/snap/start'")
+    assert "queryClient.setQueryData([ID, 'snapframe', result.session_id], result.frame)" in pane
+    assert "staleTime: 800," in pane
+    assert "const feedSession = snap && snap.session_id ? snap.session_id : ''" in pane
+    assert "? 'opening the camera…'" in pane
+    assert ": 'capturing the frame…'" in pane
+    assert "if (openSeqRef.current === seq) setSnapBusy(false)" in pane
+    assert "openSeqRef.current += 1" in pane

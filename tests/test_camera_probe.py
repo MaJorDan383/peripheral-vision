@@ -49,6 +49,9 @@ def _fake_cv2(opened: list[int], failing: set[int] = frozenset()) -> types.Modul
             self.index = int(index)
             self._failing = int(index) in failing
 
+        def isOpened(self):
+            return not self._failing
+
         def read(self):
             if self._failing:
                 return False, None
@@ -534,6 +537,75 @@ def test_a_black_warmup_frame_is_not_returned(probe):
     assert ok is True
     assert frame.std() == 48.0, "the black warm-up frame was handed to the engine"
     assert cap.reads == 2, "it did not stop at the first frame with content"
+
+
+def test_the_snapshot_preview_mode_sets_the_size_before_the_pixel_format(probe) -> None:
+    """Measured on the C920: MJPG-first left a 1920x1080 request reading ~200 ms a frame while
+    size-first-then-MJPG reads in ~30-50 ms — the snapshot preview path must use that order,
+    and the watch's capture ladder keeps MJPG first."""
+    order: list[str] = []
+
+    class _Cap:
+        def set(self, prop, value):
+            order.append(prop)
+            return True
+
+        def read(self):
+            return True, _Frame()
+
+    got = cw._apply_camera_mode(_Cap(), 1920, 1080, fourcc_last=True)
+    assert order == ["w", "h", "f"], order
+    assert got == (640, 480)
+    order.clear()
+    cw._apply_camera_mode(_Cap(), 2304, 1536)
+    assert order == ["f", "w", "h"], "the watch's ladder still sets the format first"
+
+
+def test_a_snapshot_opened_camera_gets_the_fast_preview_mode(probe, monkeypatch) -> None:
+    """Cold open with the snapshot hint → preview config (once; a held handle is not
+    renegotiated). A cold open without it (the watch) keeps the full capture ladder."""
+    calls: list[str] = []
+    monkeypatch.setattr(
+        cw, "_configure_camera_preview", lambda cap, index: calls.append("preview") or (1920, 1080)
+    )
+    monkeypatch.setattr(
+        cw, "_configure_camera_capture", lambda cap, index: calls.append("capture") or (640, 480)
+    )
+    monkeypatch.setattr(cw, "_read_live_frame", lambda cap, **kw: (False, None))
+
+    with pytest.raises(RuntimeError):
+        cw._grab_camera({"id": "camera-0", "kind": "camera", "index": 0, "snap_preview": True})
+    assert calls == ["preview"]
+
+    with pytest.raises(RuntimeError):
+        cw._grab_camera({"id": "camera-0", "kind": "camera", "index": 0, "snap_preview": True})
+    assert calls == ["preview"], "a held-open handle is not renegotiated"
+    cw.release_camera()
+
+    with pytest.raises(RuntimeError):
+        cw._grab_camera({"id": "camera-0", "kind": "camera", "index": 0})
+    assert calls == ["preview", "capture"], "the watch's cold open keeps the full ladder"
+    cw.release_camera()
+
+
+def test_the_black_frame_check_samples_a_strided_view(probe) -> None:
+    """std() over a full 1080p frame costs tens of milliseconds on every grab; the check
+    reads an every-4th-pixel sample instead (a fake without slicing keeps its own std())."""
+
+    class _Frame:
+        def __init__(self):
+            self.keys = []
+
+        def __getitem__(self, key):
+            self.keys.append(key)
+            return self
+
+        def std(self):
+            return 48.0
+
+    frame = _Frame()
+    assert cw._frame_is_black(frame) is False
+    assert frame.keys == [(slice(None, None, 4), slice(None, None, 4))]
 
 
 def test_a_genuinely_dark_camera_still_returns_a_frame(probe):

@@ -389,11 +389,18 @@ def _remember_camera_mode(index: int, size: tuple[int, int]) -> None:
             )
 
 
-def _apply_camera_mode(cap, width: int, height: int) -> tuple[int, int]:
-    """Ask a device for one mode and report the size it actually delivered."""
+def _apply_camera_mode(cap, width: int, height: int, *, fourcc_last: bool = False) -> tuple[int, int]:
+    """Ask a device for one mode and report the size it actually delivered.
+
+    ``fourcc_last`` reorders the asks (width/height first, then MJPG). The snapshot preview
+    path needs that order: measured on this host's C920, MJPG-first left a 1920x1080 request
+    reading ~200 ms a frame while MJPG-last reads in ~30 ms.
+    """
     try:
         import cv2
-        cap.set(cv2.CAP_PROP_FOURCC, cv2.VideoWriter_fourcc(*"MJPG"))
+
+        if not fourcc_last:
+            cap.set(cv2.CAP_PROP_FOURCC, cv2.VideoWriter_fourcc(*"MJPG"))
     except Exception:
         pass
     try:
@@ -401,6 +408,13 @@ def _apply_camera_mode(cap, width: int, height: int) -> tuple[int, int]:
         cap.set(cv2.CAP_PROP_FRAME_HEIGHT, float(height))
     except Exception:
         return (0, 0)
+    if fourcc_last:
+        try:
+            import cv2
+
+            cap.set(cv2.CAP_PROP_FOURCC, cv2.VideoWriter_fourcc(*"MJPG"))
+        except Exception:
+            pass
     for attempt in range(3):
         try:
             ok, frame = cap.read()
@@ -411,6 +425,23 @@ def _apply_camera_mode(cap, width: int, height: int) -> tuple[int, int]:
         if attempt < 2:
             time.sleep(0.15)
     return (0, 0)
+
+
+# The snapshot overlay's live-camera mode. A cold snapshot open owns the device, and the
+# overlay only needs a preview (the /snap crop grabs its own frame): the watch's 2304x1536
+# still-capture mode delivers ~1.7 fps on the C920 (reads block 0.6-1.0 s), which made the
+# 500 ms feed stutter. Full HD MJPG, negotiated width/height-first, holds ~30 fps at ~30-50 ms
+# reads and opens quicker. Never remembered as the camera's mode: the watch re-negotiates its
+# own ladder on its next start.
+SNAP_PREVIEW_CAMERA_MODE = (1920, 1080)
+
+
+def _configure_camera_preview(cap, index: int) -> tuple[int, int]:
+    """Give a snapshot-opened camera its fast live-preview mode; fall back to the ladder."""
+    got_w, got_h = _apply_camera_mode(cap, *SNAP_PREVIEW_CAMERA_MODE, fourcc_last=True)
+    if got_w and got_h:
+        return (got_w, got_h)
+    return _configure_camera_capture(cap, index)
 
 
 def _configure_camera_capture(cap, index: int) -> tuple[int, int]:
@@ -1613,9 +1644,21 @@ def _grab_camera_ffmpeg(index: int):
 
 
 def _frame_is_black(frame) -> bool:
-    """True for the all-black frame a DSHOW camera hands over right after a mode switch."""
+    """True for the all-black frame a DSHOW camera hands over right after a mode switch.
+
+    Checks a strided sample rather than the full frame: ``std()`` over a 1080p+ frame costs
+    tens of milliseconds and runs on every grab (both the watch's tick and every snapshot
+    poll), while an every-4th-pixel view answers the same question for a fraction of the
+    cost — a uniformly black frame is still black when sampled, and the dark noise of a real
+    frame still clears the 1.0 threshold. Frames that are not arrays (tests' fakes) fall back
+    to their own ``std()``.
+    """
     try:
-        return float(frame.std()) < 1.0
+        try:
+            sample = frame[::4, ::4]
+        except Exception:
+            sample = frame
+        return float(sample.std()) < 1.0
     except Exception:
         return False
 
@@ -1666,10 +1709,16 @@ def _grab_camera(source: dict[str, Any]):
                 # in which case a DSHOW open always fails while ffmpeg reads the very same
                 # dshow device. Try that before reporting an open failure.
                 return _grab_camera_ffmpeg(index)
-            _configure_camera_capture(cap, index)
+            if source.get("snap_preview"):
+                # A snapshot session opening the camera itself asked for its fast live-preview
+                # mode (full-HD MJPG ~30 fps instead of the watch's still-capture mode at
+                # ~1.7 fps). Only on a cold open: a camera the watch already holds keeps its
+                # own mode — the shared handle is never renegotiated under the watch.
+                _configure_camera_preview(cap, index)
+            else:
+                _configure_camera_capture(cap, index)
             _CAM_HANDLE["cap"] = cap
             _CAM_HANDLE["index"] = index
-
         ok, frame = _read_live_frame(cap)
         if not ok or frame is None:
             raise RuntimeError(f"Camera {index} returned empty frame")

@@ -3,6 +3,48 @@
 All notable changes to this plugin. Nothing before the first public release was published, so
 `1.0.0` covers the whole plugin as shipped.
 
+## [2.0.0] - 2026-12-21
+
+### Removed
+- **The "manual" Blink rate is gone.** Snapshots have been on-demand buttons in the composer
+  since 1.7.0, so manual had nothing left to do: the pane's dropdown now lists every 1s / 2s /
+  5s / 10s only, `POST /interval` refuses 0 (and anything below 500) as invalid instead of
+  treating it as manual, the engine always runs on a rhythm (the manual idle branch is gone),
+  and an old saved `0` or a pre-change running watch reporting `interval_ms = 0` reads as the
+  default rhythm in `/status`. Breaking for callers that posted `interval_ms: 0`.
+
+### Added
+- **The composer snapshot menus show the pane picker's live previews.** Camera and screen menu
+  rows are now `SnapMenuItem` components with the same `/preview?source_id=…&width=320`
+  thumbnail on the shared `[ID,'preview',id]` query cache the pane's `PreviewRow` uses (the 96×54
+  `THUMB`, window exe + minimized details, camera default/not-readable badges, quiet camera
+  never opened); a row's thumbnail is its live frame, or the labelled last frame for a
+  minimized window.
+
+### Changed
+- **The webcam snapshot window opens at once and streams lighter frames.** `openSnap` sets the
+  overlay session before `POST /snap/start` (title/description plus an "opening the camera…" /
+  "capturing the frame…" placeholder while the device wakes), then seeds the start route's first
+  frame into the feed query cache (`queryClient.setQueryData`) instead of paying a second
+  `/snap/frame` roundtrip; cancelling during the opening closes the session the late answer made
+  (per-open sequence). The overlay feed query is enabled only for a session and holds the seeded
+  frame for 800 ms before the 500 ms polling starts.
+- **Camera feed previews are lighter.** `_snap_payload_for` takes a width; camera live frames
+  are JPEG-encoded at 1280 px (`SNAP_CAMERA_PREVIEW_WIDTH`) instead of 1920 (display/window
+  stills keep 1920) — roughly half the pixels and bytes per 500 ms poll — while the `/snap` crop
+  still cuts from a fresh full-resolution frame. `capture_windows._frame_is_black` checks an
+  every-4th-pixel sample of the frame instead of calling `std()` on the whole 1080p+ array on
+  every grab (non-array test fakes fall back to their own `std()`).
+- **A webcam the snapshot opens itself gets its fast preview mode.** On a cold open the snapshot
+  session owns the device, so it asks for full-HD MJPG (1920×1080, size-first-then-FOURCC —
+  measured on the C920: the old order left 1920×1080 reading ~200 ms a frame, the new order
+  ~30-50 ms) instead of the watch's 2304×1536 still-capture mode (~0.6–1.0 s reads, ~1.7 fps).
+  Measured on this host: cold open+first frame 4.5 s → 3.7 s, per-poll frame 0.6 s → 0.06–0.09 s
+  (2 fps → ~7 fps poll cadence at the same 500 ms timer), wire frame 133 KB → 70 KB. A camera the
+  watch already holds keeps its own mode (the shared handle is never renegotiated under it),
+  and the mode is not remembered as the camera's mode — the watch re-negotiates its own ladder
+  on its next start. The camera `/snap` crop is a fresh frame at the session's live mode.
+
 ## [1.9.0] - 2026-12-21
 
 ### Added

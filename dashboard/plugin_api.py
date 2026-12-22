@@ -992,29 +992,35 @@ def _save_model_snapshots(enabled: bool) -> None:
 
 
 # How often the watch checks for changes. The pane's pick persists in this file (plain
-# one-line text, atomic swap, same reason as the inject-mode pick); 0 means MANUAL —
-# nothing is checked on a rhythm and the pane offers two snapshot buttons instead.
+# one-line text, atomic swap, same reason as the inject-mode pick). There is no manual
+# mode any more — snapshots are the composer's on-demand buttons, so a watch always keeps
+# a rhythm.
 INTERVAL_PATH = STATE_DIR / "interval"
 
 
 def _normalize_interval(raw: Any) -> int:
-    """A rhythm in ms the engine can run — 0 (manual) or 500..600000; -1 when invalid."""
+    """A rhythm in ms the engine can run — 500..600000; -1 when invalid."""
     try:
         value = int(raw)
     except (TypeError, ValueError):
         return -1
-    return value if value == 0 or 500 <= value <= 600_000 else -1
+    return value if 500 <= value <= 600_000 else -1
 
 
 def _save_interval(ms: int) -> None:
-    """Persist the pane's rhythm pick (a bare integer, ms; 0 = manual)."""
+    """Persist the pane's rhythm pick (a bare integer, ms)."""
     _write_text_atomic(INTERVAL_PATH, f"{int(ms)}\n")
 
 
 def _interval_state(running: bool) -> dict[str, Any]:
-    """The rhythm the watch checks at, and where that choice comes from (0 = manual)."""
+    """The rhythm the watch checks at, and where that choice comes from."""
     if running:
-        return {"ms": int(getattr(ENGINE, "interval_ms", DEFAULT_INTERVAL_MS)), "source": "engine"}
+        ms = int(getattr(ENGINE, "interval_ms", DEFAULT_INTERVAL_MS) or 0)
+        if not 500 <= ms <= 600_000:
+            # A watch started before manual was retired can still hold 0 — report the
+            # rhythm a restart would take, not a mode that no longer exists.
+            ms = DEFAULT_INTERVAL_MS
+        return {"ms": ms, "source": "engine"}
     try:
         from_file = _normalize_interval(INTERVAL_PATH.read_text(encoding="utf-8").strip())
     except OSError:
@@ -1895,9 +1901,9 @@ class _Engine:
         with self._lock:
             self.monitor = source
             requested = int(interval_ms)
-            # 0 = manual: the loop idles (heartbeat only) and the pane's snapshot
-            # buttons are the capture path; anything else is a checking rhythm.
-            self.interval_ms = max(500, requested) if requested > 0 else 0
+            # A watch always checks on a rhythm: manual was retired with the always-present
+            # composer snapshot tools, so anything under the floor becomes the floor.
+            self.interval_ms = max(500, requested)
             self.threshold = min(100.0, max(0.0, float(threshold)))
             self.count = 0
             self.skipped = 0
@@ -1935,15 +1941,15 @@ class _Engine:
         return self.status()
 
     def set_interval(self, interval_ms: int) -> int:
-        """Apply a rhythm (0 = manual) to a running loop; the route persists it.
+        """Apply a rhythm to a running loop; the route persists it.
 
-        The loop re-reads ``interval_ms`` every iteration and _run's manual branch
-        takes over the moment it reaches 0, so a pick lands within one tick — no
-        restart of anything, and harmless when this is called while stopped.
+        The loop re-reads ``interval_ms`` every iteration, so a pick lands within one tick —
+        no restart of anything, and harmless when this is called while stopped. The floor is
+        500 ms: there is no manual mode to switch into.
         """
         requested = int(interval_ms)
         with self._lock:
-            self.interval_ms = max(500, requested) if requested > 0 else 0
+            self.interval_ms = max(500, requested)
         self._publish()
         return self.interval_ms
 
@@ -1958,14 +1964,6 @@ class _Engine:
                 _append_log({"ts": time.time(), "event": "stop_requested"})
                 self._stop.set()
                 break
-            if self.interval_ms <= 0:
-                # Manual: no checking rhythm — the pane's snapshot buttons capture on
-                # demand. The loop breathes so /status stays live (heartbeat) and the
-                # unload request above is never missed.
-                if self.heartbeat_at is None or (time.time() - self.heartbeat_at) >= 2.0:
-                    self._publish()
-                self._stop.wait(0.25)
-                continue
             started = time.time()
             try:
                 try:
@@ -2123,16 +2121,22 @@ ENGINE = _Engine()
 
 
 # ── Manual snapshots ─────────────────────────────────────────────────────
-# The pane's "manual" rhythm grows two snapshot buttons: one hands a camera feed
-# to a drag-crop overlay, the other any display/window. A camera session keeps live
-# frames coming; a display/window session captures once at full resolution and crops
-# THAT still (WYSIWYG). /snap saves the crop as a PNG AND returns it base64, and the
-# pane stages it into the chat input through the app's own paste route — the whole
-# feature is plugin-side (no desktop change, no clipboard takeover).
+# The composer's two snapshot buttons: one hands a camera feed to a drag-crop overlay,
+# the other any display/window. A camera session keeps live frames coming; a
+# display/window session captures once at full resolution and crops THAT still
+# (WYSIWYG). /snap saves the crop as a PNG AND returns it base64, and the buttons stage
+# it into the chat input through the app's own paste route — the whole feature is
+# plugin-side (no desktop change, no clipboard takeover).
 SNAP_TTL_S = 120.0  # an idle session this long is gone (its camera must not stay held)
 # The overlay's feed: the crop dialog renders up to ~1500 CSS px wide, so a 4K screen's feed is
 # sized to it and never upscaled on the user's display; the SNAP itself stays full resolution.
 SNAP_PREVIEW_WIDTH = 1920
+# A camera's live feed is a preview, not the capture: /snap crops a fresh full-resolution frame
+# (or the still), so the overlay feed can be lighter than a display's 1920 still. 1280 keeps
+# the dialog sharp at its max width while cutting each poll's JPEG + base64 JSON roughly in
+# half — fewer bytes and fewer pixels to encode per 500 ms beat is what makes the webcam view
+# feel steady rather than stuttery.
+SNAP_CAMERA_PREVIEW_WIDTH = 1280
 # A grab that overruns this is stuck (a window that stopped pumping its queue); answer the pane
 # instead of holding its request open. The still-crop path never grabs, so it is unaffected.
 SNAP_GRAB_TIMEOUT_S = 25.0
@@ -2228,9 +2232,9 @@ def _snap_kind(source: dict[str, Any]) -> str:
     return source.get("kind") or ("window" if source.get("hwnd") else "monitor")
 
 
-def _snap_payload_for(img: Any, still: bool = False) -> dict[str, Any]:
-    """The wire form of one overlay frame: a JPEG preview of ``img``."""
-    shot, out_w, out_h = _wire_jpeg(img, SNAP_PREVIEW_WIDTH)
+def _snap_payload_for(img: Any, still: bool = False, width: int = SNAP_PREVIEW_WIDTH) -> dict[str, Any]:
+    """The wire form of one overlay frame: a JPEG preview of ``img`` (``width`` = long-edge cap)."""
+    shot, out_w, out_h = _wire_jpeg(img, width)
     payload = {
         "ok": True,
         "width": out_w,
@@ -2413,7 +2417,13 @@ def _snap_frame_payload() -> dict[str, Any]:
     had_camera = capture_camera_open()
     note = ""
     try:
-        img = _grab(source)
+        # When the snapshot session itself opens the camera, ask the backend for its fast
+        # live-preview mode (capture_windows._configure_camera_preview): full-HD MJPG at
+        # ~30 fps instead of the watch's 2304x1536 still mode at ~1.7 fps, so the overlay's
+        # 500 ms polls get fresh frames. A camera another holder already opened (the watch)
+        # keeps its own mode — its feed is not renegotiated under a running watch.
+        preview = kind == "camera" and not had_camera
+        img = _grab({**source, "snap_preview": True} if preview else source)
     except (_SourceGone, _SourceMinimized) as exc:  # waiting states, not failures
         entry = _recall_frame(source)
         if entry is None:
@@ -2437,7 +2447,7 @@ def _snap_frame_payload() -> dict[str, Any]:
             payload["last_frame"] = True
         _SNAP["still_payload"] = payload
         return payload
-    payload = _snap_payload_for(img, still=False)
+    payload = _snap_payload_for(img, still=False, width=SNAP_CAMERA_PREVIEW_WIDTH)
     if note:
         payload["waiting"] = note
         payload["last_frame"] = True
@@ -2496,7 +2506,9 @@ def _prune_snaps(keep: int = SNAP_KEEP) -> None:
 def _snap_save(rect: Any) -> dict[str, Any]:
     """The session's capture, cropped by ``rect``, saved as PNG (thread caller).
 
-    A camera hands out a fresh full-resolution frame (it is live by design). A display or
+    A camera hands out a fresh live frame (a camera this snapshot session opened is in its
+    full-HD preview mode — see capture_windows._configure_camera_preview; a camera a watch
+    already holds keeps the watch's own mode). A display or
     window crops the session's stored still — the exact full-resolution image the overlay
     showed — so the saved crop can never point at pixels the user never saw. The base64
     twin rides back to the pane so it can stage the image into the chat input; the file on
@@ -2817,15 +2829,15 @@ async def post_model_snapshots(payload: dict[str, Any] = Body(default={})) -> di
 
 @router.post("/interval")
 async def post_interval(payload: dict[str, Any] = Body(default={})) -> dict[str, Any]:
-    """Pick how often the watch checks for changes; 0 is manual (snapshot only).
+    """Pick how often the watch checks for changes (milliseconds, 500..600000).
 
     Persisted for the next watch and applied to a running one within a tick — the
-    loop re-reads ``interval_ms`` every iteration. Manual stops the checking rhythm
-    but not the watch: the pane's snapshot buttons capture on demand.
+    loop re-reads ``interval_ms`` every iteration. There is no manual mode: snapshots
+    are on demand from the composer's snapshot buttons.
     """
     ms = _normalize_interval(payload.get("interval_ms"))
     if ms < 0:
-        return {"ok": False, "error": "interval_ms must be 0 (manual) or 500–600000"}
+        return {"ok": False, "error": "interval_ms must be 500–600000"}
     try:
         _save_interval(ms)
     except OSError as exc:
