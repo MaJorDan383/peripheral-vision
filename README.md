@@ -194,6 +194,7 @@ the Hermes backend (the desktop app inherits your user environment):
 | `PV_CAMERA_MAX_WIDTH` | `0` | Cap the mode a watch negotiates, e.g. `1280`. Frames are downscaled for the model's intake anyway, so the biggest mode can cost camera time for nothing — unset or `0` keeps the largest mode the driver honours |
 | `PV_CAMERA_PROBE_ALL` | _(unset)_ | Set to `1` to probe every camera again. Probes skip virtual cameras — opening Phone Link's virtual camera pops its stream window — so those rows carry their remembered size until picked, and the picker lists them only when **Show virtual cameras** is ticked |
 | `PV_FFMPEG` | _(unset)_ | Path to the `ffmpeg` used for the free DirectShow camera-name listing (names + monikers drive virtual-camera hiding). Falls back to `FFMPEG_BINARY`/`FFMPEG_PATH`, `shutil.which("ffmpeg")`, `C:\tools\ffmpeg\bin\ffmpeg.exe`, and the ffmpeg bundled with the Hermes app |
+| `PV_CAMERA_PREVIEW_LINGER_S` | `10` | Seconds a camera opened for a picker thumbnail stays warm so the next thumbnail is near-instant (cold opens are ~2–3 s; warm reads are ~50–90 ms). `0` releases immediately; clamped 0–120. Only ever closes a handle still flagged as a preview handle — a watch/snapshot camera is never closed by this timer |
 | `PV_MODEL_SNAP_MAX_EDGE` | `1400` | Longest edge of the frame the model's snapshot tool hands back (the watch's own description frames follow `PV_VISION_MAX_EDGE`) |
 
 Choosing the vision model is **not** an environment variable, and the plugin does not keep a

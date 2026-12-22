@@ -943,3 +943,72 @@ def test_a_failed_name_enumeration_keeps_the_last_good_camera_cache(probe, monke
     cw._probe_cameras(5.0)
     assert opened == [], "no camera is probed without device names"
     assert cw._CAMERA_CACHE["devices"] == cached
+
+
+def test_a_camera_preview_grab_skips_mode_negotiation(probe, monkeypatch) -> None:
+    """Picker thumbnails (camera_preview) must not pay the watch's ~2-3 s mode negotiation:
+    the driver's default small mode opens fast and reads ~30 ms; a real capture reusing that
+    preview-opened handle upgrades it in place instead of leaving the watch at thumbnail res."""
+    calls: list[str] = []
+
+    class _RgbFrame:
+        shape = (480, 640, 3)
+
+        def __getitem__(self, key):
+            return self
+
+        def std(self):
+            return 90.0
+
+    monkeypatch.setattr(
+        cw, "_configure_camera_preview", lambda cap, index: calls.append("preview") or (1920, 1080)
+    )
+    monkeypatch.setattr(
+        cw, "_configure_camera_capture", lambda cap, index: calls.append("capture") or (640, 480)
+    )
+    monkeypatch.setattr(cw, "_read_live_frame", lambda cap, **kw: (True, _RgbFrame()))
+    import cv2 as _cv2
+
+    monkeypatch.setattr(_cv2, "cvtColor", lambda frame, code: frame, raising=False)
+    monkeypatch.setattr(_cv2, "COLOR_BGR2RGB", 0, raising=False)
+    import PIL.Image as _pil_image
+
+    monkeypatch.setattr(_pil_image, "fromarray", lambda frame: frame)
+
+    got = cw._grab_camera({"id": "camera-0", "kind": "camera", "index": 0, "camera_preview": True})
+    assert got is not None
+    assert calls == [], "a picker thumbnail does not negotiate a capture mode"
+    assert cw._CAM_HANDLE.get("preview") is True
+    held = cw._CAM_HANDLE.get("cap")
+    assert held is not None and held.isOpened()
+
+    cw._grab_camera({"id": "camera-0", "kind": "camera", "index": 0})
+    assert calls == ["capture"] and cw._CAM_HANDLE.get("preview") is False
+    assert cw._CAM_HANDLE.get("cap") is held, "the preview handle is upgraded in place"
+
+    cw.release_camera()
+    assert cw._CAM_HANDLE.get("preview") is False and cw._CAM_HANDLE.get("cap") is None
+
+
+def test_release_if_preview_only_closes_a_preview_handle(probe) -> None:
+    """The linger timer uses this: a watched camera whose handle was upgraded (preview=False)
+    must never be closed by the preview timer."""
+
+    class _Cap:
+        def __init__(self):
+            self.released = False
+
+        def release(self):
+            self.released = True
+
+    preview_cap = _Cap()
+    cw._CAM_HANDLE.update({"cap": preview_cap, "index": 0, "preview": True})
+    assert cw.release_camera_if_preview() is True
+    assert preview_cap.released
+    assert cw._CAM_HANDLE.get("cap") is None and cw._CAM_HANDLE.get("preview") is False
+
+    watched_cap = _Cap()
+    cw._CAM_HANDLE.update({"cap": watched_cap, "index": 0, "preview": False})
+    assert cw.release_camera_if_preview() is False
+    assert not watched_cap.released and cw._CAM_HANDLE.get("cap") is watched_cap
+    cw._CAM_HANDLE.update({"cap": None, "index": -1, "preview": False})

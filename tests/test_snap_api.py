@@ -90,6 +90,10 @@ def sandbox(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setattr(api, "abort_camera_probe", abort)
     monkeypatch.setitem(api._CAM_HANDLE, "cap", None)
     monkeypatch.setitem(api._CAM_HANDLE, "index", None)
+    monkeypatch.setitem(api._CAM_HANDLE, "preview", False)
+    # Default: release immediately after a thumbnail (the linger behavior has its own test,
+    # which overrides this to a short value).
+    monkeypatch.setenv("PV_CAMERA_PREVIEW_LINGER_S", "0")
     api._SNAP.update(
         {
             "id": "",
@@ -654,6 +658,70 @@ def test_preview_by_source_id_resolves_a_camera(sandbox, monkeypatch) -> None:
     # The preview opened the device itself — nothing else would ever close it, so the
     # release must fire on the way out or the LED would stay on after the picker closes.
     assert sandbox.release.calls == 1, "a preview releases the camera it opened"
+
+
+def test_a_camera_thumbnail_asks_for_the_fast_preview_grab(sandbox, monkeypatch) -> None:
+    """The picker row is a 320 px thumbnail: the /preview grab carries camera_preview=True so
+    the backend keeps the driver's default small mode (no ~2-3 s watch-mode negotiation), and
+    the camera it opened is still released right after so the LED goes off. Displays never
+    carry the hint."""
+    seen: list[dict] = []
+
+    def spy(source):
+        seen.append(source)
+        return _frame()
+
+    monkeypatch.setattr(api, "_grab", spy)
+    monkeypatch.setattr(api, "capture_camera_source", lambda index: _camera(2))
+    got = asyncio.run(api.get_preview(width=64, source_id="camera-2"))
+    assert got["ok"] is True
+    assert seen[0].get("camera_preview") is True and seen[0]["kind"] == "camera"
+    assert sandbox.release.calls == 1, "the preview still releases the camera it opened"
+
+    seen.clear()
+    monkeypatch.setattr(api, "_source_from_id", lambda sid: _monitor(sid))
+    asyncio.run(api.get_preview(width=64, source_id="monitor-1"))
+    assert "camera_preview" not in seen[0], "a display thumbnail carries no camera hint"
+
+
+def test_a_camera_preview_handle_lingers_then_auto_closes(sandbox, monkeypatch) -> None:
+    """A preview-opened camera stays warm for PV_CAMERA_PREVIEW_LINGER_S so repeat previews
+    are instant, and the timer closes ONLY the preview handle (release_camera_if_preview) —
+    a real capture that reused the handle clears its preview flag, so the timer is a no-op
+    for a watched camera. A newer preview resets the countdown (the old timer is cancelled)."""
+    monkeypatch.setenv("PV_CAMERA_PREVIEW_LINGER_S", "0.08")
+    monkeypatch.setattr(api, "capture_preview_linger_supported", lambda: True)
+    fired: list[str] = []
+    monkeypatch.setattr(
+        api, "capture_release_if_preview", lambda: fired.append("released") or True
+    )
+    monkeypatch.setattr(api, "capture_camera_source", lambda index: _camera(2))
+
+    for _ in range(2):
+        got = asyncio.run(api.get_preview(width=64, source_id="camera-2"))
+        assert got["ok"] is True
+    assert sandbox.release.calls == 0 and fired == [], "the handle stays warm after the thumbnail"
+    time.sleep(0.25)
+    assert fired == ["released"], "one linger timer fires (the first was cancelled), via the preview-only release"
+    assert sandbox.release.calls == 0, "the linger timer must not use plain release_camera"
+
+
+def test_the_linger_is_skipped_when_the_env_asks_for_it_or_the_backend_cannot_tell(
+    sandbox, monkeypatch
+) -> None:
+    monkeypatch.setenv("PV_CAMERA_PREVIEW_LINGER_S", "0")
+    monkeypatch.setattr(api, "capture_preview_linger_supported", lambda: True)
+    fired: list[str] = []
+    monkeypatch.setattr(api, "capture_release_if_preview", lambda: fired.append("x") or True)
+    monkeypatch.setattr(api, "capture_camera_source", lambda index: _camera(2))
+    asyncio.run(api.get_preview(width=64, source_id="camera-2"))
+    assert sandbox.release.calls == 1 and fired == [], "0 means close right away"
+
+    sandbox.release.calls = 0
+    monkeypatch.setenv("PV_CAMERA_PREVIEW_LINGER_S", "10")
+    monkeypatch.setattr(api, "capture_preview_linger_supported", lambda: False)
+    asyncio.run(api.get_preview(width=64, source_id="camera-2"))
+    assert sandbox.release.calls == 1 and fired == [], "a backend without the preview flag closes at once"
 
 
 def test_a_camera_preview_refuses_a_quiet_camera(sandbox, monkeypatch) -> None:

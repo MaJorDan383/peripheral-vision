@@ -171,6 +171,19 @@ def release_camera() -> None:
         be.release_camera()
 
 
+def preview_linger_supported() -> bool:
+    """Whether this backend can tell a preview-opened camera handle from a watched one
+    (only then is the short preview linger — keep warm, auto-close — safe to use)."""
+    return hasattr(_backend(), "release_camera_if_preview")
+
+
+def release_camera_if_preview() -> bool:
+    """Close the camera handle only if it is still a preview-opened one (True = released)."""
+    be = _backend()
+    fn = getattr(be, "release_camera_if_preview", None)
+    return bool(fn()) if fn is not None else False
+
+
 def cleanup() -> None:
     """Release any process-wide capture resources."""
     be = _backend()

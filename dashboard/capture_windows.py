@@ -1813,23 +1813,30 @@ def _camera_open_failure(index: int, detail: str = "") -> str:
     return f"Cannot open {where}{tail}"
 
 
-def _grab_camera_ffmpeg(index: int):
+def _grab_camera_ffmpeg(index: int, remember: bool = True):
     """One frame from a camera via ffmpeg's dshow input.
 
     Enumeration is already free with ffmpeg; reading a frame is a short-lived process. This
     exists for a build of OpenCV with no usable camera backend (this host: headless 5.0.0,
     neither DSHOW nor MSMF), where ``cv2.VideoCapture(index, CAP_DSHOW)`` can never open a
     real device while ffmpeg opens the very same dshow device without trouble.
+
+    ``remember=False`` is for a picker thumbnail: ffmpeg's default dshow mode (small) must not
+    be remembered as the watch's capture mode (a later watch would read at preview quality).
     """
     import io
-    import shutil
     import subprocess
 
-    ffmpeg = shutil.which("ffmpeg")
-    if not ffmpeg:
+    candidates = _ffmpeg_candidates()
+    if not candidates:
         raise RuntimeError(
-            _camera_open_failure(index, "OpenCV has no camera backend here and ffmpeg is not on PATH")
+            _camera_open_failure(
+                index,
+                "OpenCV has no camera backend here and ffmpeg was not found "
+                "(PATH, C:\\tools\\ffmpeg, or the Hermes-bundled copy)",
+            )
         )
+    ffmpeg = candidates[0]
     names = _camera_device_names()
     name = names[index] if 0 <= index < len(names) else ""
     if not name:
@@ -1851,10 +1858,11 @@ def _grab_camera_ffmpeg(index: int):
         raise RuntimeError(_camera_open_failure(index, reason))
     from PIL import Image
     img = Image.open(io.BytesIO(data)).convert("RGB")
-    try:
-        _remember_camera_mode(index, (img.width, img.height))
-    except Exception:
-        pass
+    if remember:
+        try:
+            _remember_camera_mode(index, (img.width, img.height))
+        except Exception:
+            pass
     _GRAB_STATE.method = "camera"
     return img
 
@@ -1905,6 +1913,11 @@ def _grab_camera(source: dict[str, Any]):
     import cv2
 
     index = int(source.get("index", 0))
+    # A picker thumbnail only needs a 320 px row image, fastest possible: keep the driver's
+    # default opening mode (640x480 YUY2 on the C920: ~0.6 s open, ~30 ms frame) instead of
+    # negotiating the watch's 2304x1536 still mode (~2-3 s of cap.set calls + slow reads).
+    # The route still releases this handle after the thumbnail, so the LED goes off.
+    preview_fast = bool(source.get("camera_preview") and not source.get("snap_preview"))
     with _CAM_LOCK:
         cap = _CAM_HANDLE.get("cap")
         if cap is None or _CAM_HANDLE.get("index") != index:
@@ -1924,17 +1937,31 @@ def _grab_camera(source: dict[str, Any]):
                 # camera backend at all (this host: headless 5.0.0, neither DSHOW nor MSMF),
                 # in which case a DSHOW open always fails while ffmpeg reads the very same
                 # dshow device. Try that before reporting an open failure.
-                return _grab_camera_ffmpeg(index)
+                return _grab_camera_ffmpeg(index, remember=not preview_fast)
             if source.get("snap_preview"):
                 # A snapshot session opening the camera itself asked for its fast live-preview
                 # mode (full-HD MJPG ~30 fps instead of the watch's still-capture mode at
                 # ~1.7 fps). Only on a cold open: a camera the watch already holds keeps its
                 # own mode — the shared handle is never renegotiated under the watch.
                 _configure_camera_preview(cap, index)
+            elif preview_fast:
+                # Picker thumbnail: no mode negotiation at all (see preview_fast above).
+                pass
             else:
                 _configure_camera_capture(cap, index)
             _CAM_HANDLE["cap"] = cap
             _CAM_HANDLE["index"] = index
+            _CAM_HANDLE["preview"] = preview_fast
+        elif _CAM_HANDLE.get("preview") and not preview_fast:
+            # The shared handle was opened for a picker thumbnail (small default mode). A real
+            # capture (watch tick, snapshot, model snapshot) upgrades it to its own mode rather
+            # than keeping the watch at thumbnail resolution; the usual rule stands — a handle
+            # the request itself opened is never renegotiated under a running watch.
+            if source.get("snap_preview"):
+                _configure_camera_preview(cap, index)
+            else:
+                _configure_camera_capture(cap, index)
+            _CAM_HANDLE["preview"] = False
         ok, frame = _read_live_frame(cap)
         if not ok or frame is None:
             raise RuntimeError(f"Camera {index} returned empty frame")
@@ -1950,6 +1977,7 @@ def _release_camera_locked() -> None:
     cap = _CAM_HANDLE.get("cap")
     _CAM_HANDLE["cap"] = None
     _CAM_HANDLE["index"] = None
+    _CAM_HANDLE["preview"] = False
     if cap is not None:
         try:
             cap.release()
@@ -1961,6 +1989,21 @@ def release_camera() -> None:
     """Close the camera device so its LED turns off when watching stops."""
     with _CAM_LOCK:
         _release_camera_locked()
+
+
+def release_camera_if_preview() -> bool:
+    """Release the shared camera handle only when it is still a preview-opened one.
+
+    The preview-linger timer calls this instead of plain release_camera: a real capture that
+    reused the preview handle clears the ``preview`` flag under the same ``_CAM_LOCK`` (see
+    ``_grab_camera``), so the timer can never close a camera a watch or snapshot is using.
+    Returns True when a handle was released.
+    """
+    with _CAM_LOCK:
+        if not _CAM_HANDLE.get("preview") or _CAM_HANDLE.get("cap") is None:
+            return False
+        _release_camera_locked()
+        return True
 
 
 # ── Window state helpers ────────────────────────────────────────────────────

@@ -3,6 +3,43 @@
 All notable changes to this plugin. Nothing before the first public release was published, so
 `1.0.0` covers the whole plugin as shipped.
 
+## [2.4.3] - 2026-12-22
+
+### Changed — faster picker camera previews (no always-on webcam)
+- **Camera thumbnails skip the watch-mode negotiation.** `/preview` now passes
+  `camera_preview: True` to the grab: a cold-open camera keeps the driver's default opening mode
+  (640x480 YUY2 on the C920 — reads are 0–86 ms) instead of negotiating the watch's 2304x1536
+  still mode (~2–3 s of `cap.set` calls). The full mode is still negotiated when the camera is
+  actually picked/watched, and a preview-opened handle that a real capture reuses is upgraded in
+  place (the `preview` flag is cleared under `_CAM_LOCK`), so the watch never reads thumbnail
+  resolution. The ffmpeg fallback no longer remembers a thumbnail's default-mode frame size as
+  the watch's capture mode (`remember=not preview_fast`).
+- **Preview camera lingers briefly, then closes itself.** On Windows the camera a thumbnail
+  opened stays warm for `PV_CAMERA_PREVIEW_LINGER_S` (default 10 s, clamped 0–120, `0` = release
+  immediately) so a follow-up preview — composer row + pane row, reopening the menu,
+  hover-then-click — is near-instant; a timer then releases it (LED off). The timer calls
+  `release_camera_if_preview()`, which only closes a handle still flagged `preview`; a
+  watch/snapshot capture clears that flag, so the linger can never close a camera in use.
+  Non-Windows backends (no preview flag) keep the old release-immediately rule.
+- **Measured live** (C920 in the plugin backend): cold preview **3.3–4.4 s** → repeat within the
+  linger **65–250 ms** → after 11.5 s idle cold again (**3.0 s**) = the timer had released the
+  camera. The ~2–3 s mode negotiation is gone from every preview; the remaining cold cost is the
+  DSHOW device open itself (~1.5–2.5 s), which cannot be removed without keeping the camera on.
+
+### Fixed
+- **Mount-time reload ordering in `plugin_api.py`:** the plugin's own capture modules (the
+  `capture` facade + `capture_windows` / `capture_linux` / `capture_macos`) are now reloaded
+  **before** `from capture import …`, so a freshly remounted API neither fails on newly added
+  facade functions nor keeps calling the previous `capture` facade. (Found live: the new API
+  wasn't taking effect because a stale `capture` module predated the new functions.)
+
+### Tests
+- +5: preview grab skips mode negotiation and upgrades a preview handle in place; `/preview` on a
+  camera carries the `camera_preview` hint while displays don't; the linger timer releases via
+  the preview-only release and a newer request cancels the older timer; `PV_CAMERA_PREVIEW_LINGER_S=0`
+  / unsupported backend release at once; `release_camera_if_preview()` only closes preview handles.
+  **405 passed / 1 skipped.**
+
 ## [2.4.2] - 2026-12-22
 
 ### Fixed

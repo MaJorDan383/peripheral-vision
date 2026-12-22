@@ -52,6 +52,40 @@ from typing import Any, Optional
 from fastapi import APIRouter, Body, HTTPException, Request
 
 sys.path.insert(0, str(Path(__file__).parent))
+
+
+def _reload_local_capture_modules() -> None:
+    """The dashboard remounts THIS API module on a plugin activate, but the platform modules
+    it imports (the ``capture`` facade and ``capture_windows`` / ``capture_linux`` /
+    ``capture_macos``) stay cached in sys.modules from the previous version — a stale
+    ``capture`` would even lack newly added facade functions and break the mount, and a fresh
+    plugin_api would keep calling old backend code. Reload this plugin's own loaded modules in
+    place BEFORE the imports below (capture facade last). Only modules whose ``__file__`` lives
+    in this plugin's dashboard/ dir qualify — never a same-named module elsewhere on sys.path.
+    State shared with the backends through shared_state (CAM_HANDLE / GRAB_STATE / THUMB_HOST)
+    is untouched.
+    """
+    import importlib
+
+    here = Path(__file__).resolve().parent
+    for _name in ("capture_windows", "capture_linux", "capture_macos", "capture"):
+        _mod = sys.modules.get(_name)
+        if _mod is None:
+            continue
+        _mod_file = getattr(_mod, "__file__", "") or ""
+        if not _mod_file or Path(_mod_file).resolve().parent != here:
+            continue
+        try:
+            importlib.reload(_mod)
+        except Exception:
+            pass
+
+
+try:  # pragma: no cover - a reload nicety at mount; never fail a mount over it
+    _reload_local_capture_modules()
+except Exception:
+    pass
+
 from capture import (
     abort_camera_probe as capture_abort_camera_probe,
     camera_cache as capture_camera_cache,
@@ -66,36 +100,13 @@ from capture import (
     list_monitors as capture_list_monitors,
     list_sources as capture_list_sources,
     list_windows as capture_list_windows,
+    preview_linger_supported as capture_preview_linger_supported,
     probe_cameras_now as capture_probe_cameras_now,
     release_camera as capture_release_camera,
+    release_camera_if_preview as capture_release_if_preview,
     window_exe as capture_window_exe,
     window_iconic as capture_window_iconic,
 )
-
-# A plugin activate remounts THIS API module, but the platform capture backend
-# (capture_windows / capture_linux / capture_macos) stays cached in sys.modules from the
-# previous version — so a Python fix inside it would not go live until the whole backend
-# respawned. Reload the already-loaded capture backend modules in place so the same activate
-# that remounts this API also picks up capture-backend fixes. State shared with the backends
-# through shared_state (CAM_HANDLE / GRAB_STATE / THUMB_HOST) is untouched.
-try:  # pragma: no cover - a reload nicety at mount; never fail a mount over it
-    import importlib
-
-    for _backend_name in ("capture_windows", "capture_linux", "capture_macos"):
-        _backend_mod = sys.modules.get(_backend_name)
-        if _backend_mod is None:
-            continue
-        # Only ever reload this plugin's own capture backend, never a same-named module from
-        # somewhere else on sys.path.
-        _mod_file = getattr(_backend_mod, "__file__", "") or ""
-        if not _mod_file or Path(_mod_file).resolve().parent != Path(__file__).resolve().parent:
-            continue
-        try:
-            importlib.reload(_backend_mod)
-        except Exception:
-            pass
-except Exception:
-    pass
 
 router = APIRouter()
 
@@ -412,6 +423,62 @@ def _grab(source: dict[str, Any]):
 def release_camera() -> None:
     """Close the camera device so its LED turns off when watching stops."""
     capture_release_camera()
+
+
+_PREVIEW_LINGER_LOCK = threading.Lock()
+_PREVIEW_LINGER_TIMER: Optional[threading.Timer] = None
+_PREVIEW_LINGER_GEN = 0
+
+
+def _camera_preview_linger_s() -> float:
+    """Seconds a preview-opened camera stays warm after the last thumbnail.
+
+    PV_CAMERA_PREVIEW_LINGER_S (default 10, 0 = release right away, clamped 0..120).
+    """
+    raw = (os.environ.get("PV_CAMERA_PREVIEW_LINGER_S") or "").strip()
+    if not raw:
+        return 10.0
+    try:
+        return max(0.0, min(120.0, float(raw)))
+    except ValueError:
+        return 10.0
+
+
+def _release_after_preview() -> None:
+    """Close — or briefly keep warm — the camera a picker thumbnail opened.
+
+    A cold DSHOW open costs ~2 s (the device init; reads are 0-90 ms), so a thumbnail that
+    reopens the camera for every menu look feels slow. Keeping the preview handle for a short
+    linger makes repeat previews instant (composer row + pane row, re-opening the menu) without
+    leaving the webcam on: the timer closes it after PV_CAMERA_PREVIEW_LINGER_S idle seconds.
+    The timer uses release_camera_if_preview(), which only closes a handle still flagged as a
+    preview handle — a real capture that reuses the handle clears that flag under _CAM_LOCK,
+    so this can never close a camera the watch or a snapshot is using. Backends without the
+    preview flag (non-Windows) keep the old always-release-immediately rule.
+    """
+    linger = _camera_preview_linger_s()
+    if linger <= 0 or not capture_preview_linger_supported():
+        release_camera()
+        return
+    global _PREVIEW_LINGER_TIMER, _PREVIEW_LINGER_GEN
+    with _PREVIEW_LINGER_LOCK:
+        _PREVIEW_LINGER_GEN += 1
+        gen = _PREVIEW_LINGER_GEN
+        if _PREVIEW_LINGER_TIMER is not None:
+            _PREVIEW_LINGER_TIMER.cancel()
+
+        def _fire() -> None:
+            with _PREVIEW_LINGER_LOCK:
+                if gen != _PREVIEW_LINGER_GEN:
+                    return
+            capture_release_if_preview()
+
+        timer = threading.Timer(linger, _fire)
+        timer.daemon = True
+        _PREVIEW_LINGER_TIMER = timer
+        timer.start()
+
+
 def _env_int(name: str) -> int:
     """Positive int from the environment, else 0 — a typo must not break the watch loop."""
     try:
@@ -3047,7 +3114,13 @@ async def get_preview(
             # when even that is gone, the source's last captured frame answers instead.
             last = False
             try:
-                img = _grab(source)
+                # Camera thumbnails ask for the fast low-res open (driver's default mode: the
+                # row is 320 px wide, and skipping the full watch-mode negotiation cuts a
+                # ~4 s preview to about a second; the route releases the camera right after).
+                grab_source = (
+                    {**source, "camera_preview": True} if source.get("kind") == "camera" else source
+                )
+                img = _grab(grab_source)
                 note = _grab_waiting()
             except Exception as exc:
                 entry = _recall_frame(source)
@@ -3081,12 +3154,14 @@ async def get_preview(
                 result["last_frame"] = True
             return result
         finally:
-            # A thumbnail must not leave the camera open — nothing else would ever close it
-            # (the LED would stay on after the picker is gone). Every failure path lands here.
+            # A thumbnail must not leave the camera open forever — nothing else would ever
+            # close it (the LED would stay on after the picker is gone). Every failure path
+            # lands here. Windows keeps a preview-opened handle warm for a short linger so the
+            # next preview is instant, then auto-closes it; other backends close right away.
             # Off the event loop: the release waits on _CAM_LOCK, which a cold camera open
             # holds for a second or two, and the loop must not stall with it.
             if release_after:
-                await asyncio.to_thread(release_camera)
+                await asyncio.to_thread(_release_after_preview)
     cached = _preview_get(ENGINE.frame_seq, width)
     if cached is not None:
         return cached
