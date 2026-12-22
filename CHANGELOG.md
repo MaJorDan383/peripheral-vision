@@ -3,6 +3,51 @@
 All notable changes to this plugin. Nothing before the first public release was published, so
 `1.0.0` covers the whole plugin as shipped.
 
+## [2.4.0] - 2026-12-21
+
+### Added
+- **Model mode can list sources and snapshot ANY of them, not just the watched one.**
+  `peripheral_vision_snapshot` now takes `action` (`"snapshot"` default / `"list"`) and an
+  optional `source_id`:
+  - `action='list'` returns slim JSON `{ok, count, sources:[{id, kind, label, width, height,
+    …}], watch_running, watched_source_id, note, cameras_hidden?}` from the same enumeration
+    the pane's picker uses — windows also carry `exe`/`minimized`/`foreground`, monitors
+    `primary`, cameras `default`; quiet (virtual) cameras stay hidden like in the picker.
+    No pixels are captured and **no model mention is recorded** by a list call.
+  - `action='snapshot'` with `source_id` resolves through the picker's rule (`camera-N` /
+    `camera-default` by index, `monitor-N`/`display-N` by index, `window-<hwnd>` via
+    `list_windows`, else exact id over the listing) and captures THAT display/window/camera —
+    **no running watch needed**; the Capture control = Model hand-over is the grant. Omitting
+    `source_id` captures the watched source exactly as before (still needs a live watch). A
+    `source_id` equal to the watched source keeps the "Latest description"; any other source
+    is annotated "directly requested source … no stored description applies". A different
+    camera than the one a running watch holds is refused (`camera_busy`) rather than swapping
+    the shared device — same rule as the pane overlay. Result `meta` adds `source_id`, `kind`,
+    `watched`. Both actions are refused with `needs_handover` while Capture control is User.
+  - Tool schema/description, registration text, module docstring and README updated.
+
+### Added — minimized windows captured at full size on demand
+- **High-res stills of minimized windows (on-demand model snapshots).** New
+  `capture.grab_highres(source)` facade → `capture_windows.grab_highres` /
+  `_grab_window_restored`: a minimized window is restored with `ShowWindow(SW_SHOWNOACTIVATE)`
+  (4 — no activation), pushed to the bottom of the z-order
+  (`SetWindowPos(HWND_BOTTOM, SWP_NOSIZE|SWP_NOMOVE|SWP_NOACTIVATE|SWP_NOOWNERZORDER)`), waited
+  on until non-iconic and its DWM frame bounds settle (`_restored_window_ready`, ≤2.5 s), then
+  captured at full size with `PrintWindow(PW_RENDERFULLCONTENT)`, and re-minimized with
+  `ShowWindow(SW_SHOWMINNOACTIVE)` (7) in a `finally` — even when the grab fails. Never calls an
+  activating ShowWindow variant; the foreground is untouched by these calls.
+  Measured on Windows 11: `PrintWindow` on a *minimized* window returns a 276×45 garbage strip
+  and DWM thumbnails are capped at 1280 (THUMB_MAX_EDGE); after the no-activate restore the
+  same PrintWindow returns the full window (536×359 in the probe's virtualized coords) and does
+  so identically after the HWND_BOTTOM push (z-index deep in the stack); the window ends
+  minimized with `GetForegroundWindow()` unchanged. If the restored grab fails or prints blank,
+  `grab_highres` falls back to the normal grab (DWM thumbnail). Monitors, cameras and
+  non-minimized windows take the normal path unchanged (a covered window already prints its own
+  full-size pixels). The watch loop is NOT touched — no restore flicker per tick. The tool's
+  text adds a note when a minimized window was restored for the grab. End-to-end on a real
+  minimized window through `snapshot_tool({"source_id": "window-…"})`: 2.3 s, full-window image
+  (914×616), `minimized` again afterwards, foreground stayed on Hermes.
+
 ## [2.3.0] - 2026-12-21
 
 ### Changed

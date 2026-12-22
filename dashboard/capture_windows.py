@@ -1584,6 +1584,117 @@ def _grab(source: dict[str, Any]):
         raise ValueError(f"Unknown source kind: {kind}")
 
 
+# ── High-resolution on-demand grab (restore a minimized window in the background) ─────────
+# Measured on this Windows 11 host: PrintWindow on a MINIMIZED window returns a 276x45 garbage
+# strip (no content); a DWM thumbnail is the last frame and is capped at THUMB_MAX_EDGE (1280).
+# After ShowWindow(SW_SHOWNOACTIVATE) the window is back at its saved size with
+# GetForegroundWindow unchanged, and the same PrintWindow returns the full-size frame
+# (measured 536x359, ~95% content pixels) — identically after SetWindowPos(HWND_BOTTOM) drops
+# it behind every other window (z-index 394, deep in the stack). ShowWindow(SW_SHOWMINNOACTIVE)
+# then re-minimizes it with the foreground still unchanged. That is the only way to a sharp
+# still of a minimized window. Used ONLY by on-demand snapshots: restoring fires the app's own
+# restore events and animations, so the watch loop keeps the DWM thumbnail path.
+
+_SW_SHOWNOACTIVATE = 4
+_SW_SHOWMINNOACTIVE = 7
+_HWND_BOTTOM = 1
+_SWP_NOSIZE = 0x0001
+_SWP_NOMOVE = 0x0002
+_SWP_NOACTIVATE = 0x0010
+_SWP_NOOWNERZORDER = 0x0200
+
+
+def _restored_window_ready(hwnd: int, timeout: float = 2.5) -> bool:
+    """Wait for a just-restored window to be non-iconic and its DWM frame bounds to settle.
+
+    Restoring runs the system restore animation; a capture mid-animation comes back as a
+    clipped band (the same reason a restored minimized window's still is only upgraded once two
+    DWM frame reads agree). Best-effort: False means the timeout expired — capture proceeds.
+    """
+    try:
+        user32 = ctypes.windll.user32
+        deadline = time.time() + timeout
+        while time.time() < deadline and user32.IsIconic(ctypes.c_void_p(hwnd)):
+            time.sleep(0.05)
+        if user32.IsIconic(ctypes.c_void_p(hwnd)):
+            return False
+        time.sleep(0.10)
+        previous = None
+        for _ in range(12):
+            current = _window_rect(hwnd)
+            if current and current == previous:
+                return True
+            previous = current
+            time.sleep(0.12)
+        return False
+    except Exception:
+        return False
+
+
+def _grab_window_restored(source: dict[str, Any]):
+    """High-res still of a minimized window WITHOUT activating it.
+
+    Restores it with SW_SHOWNOACTIVATE (no activation), drops it to the bottom of the z-order
+    (SWP_NOACTIVATE — it stays a background window), waits for the restore animation to settle,
+    then captures at full size via PrintWindow — and re-minimizes with SW_SHOWMINNOACTIVE in a
+    finally, so a failed grab never leaves the window restored. Never activates the window and
+    never touches the foreground (the restore itself is no-activate; if the app's own restore
+    handler steals focus that is outside our control, but our calls do not).
+    """
+    hwnd = int(source.get("hwnd") or 0)
+    if not hwnd:
+        raise RuntimeError("No hwnd in source")
+    user32 = ctypes.windll.user32
+    if not user32.IsWindow(ctypes.c_void_p(hwnd)):
+        raise _SourceGone()
+    if not user32.IsIconic(ctypes.c_void_p(hwnd)):
+        return _grab_window(source)
+    try:
+        user32.ShowWindow(ctypes.c_void_p(hwnd), _SW_SHOWNOACTIVATE)
+        try:
+            user32.SetWindowPos(
+                ctypes.c_void_p(hwnd),
+                ctypes.c_void_p(_HWND_BOTTOM),
+                0,
+                0,
+                0,
+                0,
+                _SWP_NOSIZE | _SWP_NOMOVE | _SWP_NOACTIVATE | _SWP_NOOWNERZORDER,
+            )
+        except Exception:
+            pass
+        _restored_window_ready(hwnd)
+        img = _grab_window_printwindow(source)
+        if _is_blank(img):
+            raise RuntimeError("restored window printed a blank frame")
+        return img
+    finally:
+        try:
+            user32.ShowWindow(ctypes.c_void_p(hwnd), _SW_SHOWMINNOACTIVE)
+        except Exception:
+            pass
+
+
+def grab_highres(source: dict[str, Any]):
+    """Best-effort high-resolution frame for an ON-DEMAND snapshot.
+
+    A minimized window is restored in the background without activation, captured at full size
+    and put straight back to minimized (see :func:`_grab_window_restored`); any failure there
+    falls back to the normal grab (a minimized window's DWM thumbnail). Monitors, cameras and
+    windows that are not minimized take the normal grab — a background (occluded) window
+    already prints its own full-size pixels through PrintWindow.
+    """
+    kind = source.get("kind") or ("window" if source.get("hwnd") else "monitor")
+    if kind == "window" and int(source.get("hwnd") or 0):
+        hwnd = int(source.get("hwnd") or 0)
+        try:
+            if ctypes.windll.user32.IsIconic(ctypes.c_void_p(hwnd)):
+                return _grab_window_restored({**source, "kind": "window"})
+        except Exception:
+            pass
+    return _grab(source)
+
+
 # ── Camera grab ─────────────────────────────────────────────────────────────
 
 def _camera_open_failure(index: int, detail: str = "") -> str:

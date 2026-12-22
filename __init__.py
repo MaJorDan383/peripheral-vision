@@ -25,7 +25,10 @@ Rules that keep this from being a nuisance:
     mention (see ``snapshot_tool``) and licenses injection for MODEL_MENTION_TTL_S;
   * the model may invoke the snapshot tool itself (``peripheral_vision_snapshot``) ONLY
     while the user has set Capture control to Model — the User/Model capsule beside the +
-    button in the composer (User is the default — a grant, never a default);
+    button in the composer (User is the default — a grant, never a default). In Model mode
+    the tool can also list the plugin's sources and snapshot ANY listed source (display,
+    window or camera), not just the watched one; a minimized window is restored in the
+    background without activation for that grab and minimized again;
   * cap the text (the docs' spill path truncates anyway) and never raise —
     a broken state file must never slow down or break a turn.
 """
@@ -390,29 +393,56 @@ def build_context(
 
 # --- the model's snapshot tool --------------------------------------------------------------
 # A live-view tool the model can invoke itself, handed over by picking Model in the
-# composer's Capture control capsule (User is the default). It captures the source the user
-# chose to watch and returns the frame as a native image part; calling it also records a
+# composer's Capture control capsule (User is the default). In Model mode it can LIST the
+# plugin's sources and SNAPSHOT either the watched source (default) or any listed source_id
+# (display, window or camera) — a running watch is only needed for the watched-source
+# default. The frame comes back as a native image part; a snapshot call also records a
 # model-sourced mention, which is what lets on_mention mode work when the model — not the
 # user's message — points at the screen. The capture backend is the same platform module the
-# watch uses, imported lazily so this half stays importable in a bare interpreter.
+# watch uses, imported lazily so this half stays importable in a bare interpreter; minimized
+# windows go through capture.grab_highres (restored in the background without activation
+# for the grab, then minimized again).
 
 SNAPSHOT_TOOL_SCHEMA = {
     "name": SNAPSHOT_TOOL_NAME,
     "description": (
-        "Take a fresh full-resolution snapshot of the screen source the user is sharing with "
-        "Peripheral Vision (the display, application window or camera currently watched) and "
-        "see the image natively. Use it when the user asks you to look at their screen or when "
-        "you need to check what is on it right now. It only works while a Peripheral Vision "
-        "watch is running AND the user has set Capture control to Model — the User/Model "
-        "switch beside the + button in the composer; a refusal says which one is missing, so "
-        "tell the user instead of retrying. Optionally crop the frame with rect (fractions "
-        "0..1, x/y from the top-left). In the 'on mention' sharing mode, calling this tool "
-        "counts as your own mention of the screen: the latest description then keeps riding "
-        "turns for a while without the user having to mention it."
+        "Peripheral Vision live view — see the user's screen sources as native images. Works "
+        "only while the user has set Capture control to Model (the User/Model switch beside "
+        "the + button in the composer; User is the default) — a refusal says so. "
+        "\naction='snapshot' (the default) takes a fresh frame, returned at up to 1400 px on "
+        "the long edge (PV_MODEL_SNAP_MAX_EDGE): with no source_id it captures the source the "
+        "user is watching (a running watch is required); with a source_id from action='list' "
+        "it captures THAT display, application window or camera — no watch needed. A "
+        "minimized window is restored in the background without activation for the grab and "
+        "minimized again; background windows are captured at their own full size, not from a "
+        "preview. Optionally crop with rect (fractions 0..1, x/y from the top-left) to zoom "
+        "into a region at native detail.\naction='list' returns the capturable sources "
+        "(id, kind, label, size; windows also exe/minimized/foreground; the watched one is "
+        "marked) without capturing anything — call it first when the user names a window or "
+        "you need something other than the watched source. "
+        "\nIn the 'on mention' sharing mode, calling this tool with action='snapshot' counts "
+        "as your own mention of the screen: the latest description then keeps riding turns "
+        "for a while without the user having to mention it."
     ),
     "parameters": {
         "type": "object",
         "properties": {
+            "action": {
+                "type": "string",
+                "enum": ["snapshot", "list"],
+                "description": (
+                    "'snapshot' (default) captures a frame; 'list' enumerates the capturable "
+                    "sources so a source_id can be chosen."
+                ),
+            },
+            "source_id": {
+                "type": "string",
+                "description": (
+                    "Optional for action='snapshot': id of a source returned by action='list' "
+                    "to capture (any display, window or camera). Omit to capture the watched "
+                    "source."
+                ),
+            },
             "rect": {
                 "type": "object",
                 "description": (
@@ -426,7 +456,7 @@ SNAPSHOT_TOOL_SCHEMA = {
                     "h": {"type": "number"},
                 },
                 "required": ["x", "y", "w", "h"],
-            }
+            },
         },
         "additionalProperties": False,
     },
@@ -473,17 +503,26 @@ def _model_snapshot_max_edge() -> int:
     return value if value > 0 else 1400
 
 
-def _model_snapshot_capture(source: dict[str, Any]) -> tuple[Any, str]:
-    """Grab ``source`` through the same capture backend the watch uses.
-
-    Lazy imports: only the tool's call pays for the platform backend. Returns the PIL image
-    and the backend's waiting note ('' when the frame is live). Tests monkeypatch this."""
+def _capture_module():
+    """The plugin's cross-platform capture facade, imported lazily (only the tool pays for it)."""
     dashboard_dir = str(Path(__file__).resolve().parent / "dashboard")
     if dashboard_dir not in sys.path:
         sys.path.insert(0, dashboard_dir)
     import capture  # noqa: PLC0415 - platform backend, imported when the tool runs
 
-    img = capture.grab(source)
+    return capture
+
+
+def _model_snapshot_capture(source: dict[str, Any]) -> tuple[Any, str]:
+    """Grab ``source`` for the model's snapshot through the plugin's capture facade.
+
+    On-demand high-res path: a minimized window is restored in the background WITHOUT
+    activation, captured at full size and minimized again (capture.grab_highres); everything
+    else — monitors, cameras, background (occluded) windows, which PrintWindow already prints
+    at full size — takes the normal grab. Returns (PIL image, waiting note). Tests monkeypatch."""
+    capture = _capture_module()
+    grab = getattr(capture, "grab_highres", None) or capture.grab
+    img = grab(source)
     waiting = ""
     try:
         import shared_state  # noqa: PLC0415
@@ -519,66 +558,254 @@ def _model_snapshot_png(img: Any, rect: Optional[dict[str, float]]) -> tuple[str
     return data_url, img.width, img.height
 
 
-def snapshot_tool(args: Any = None, session_id: str = "", **_: Any) -> Any:
-    """The model-facing snapshot tool: a fresh frame of the watched source, seen natively.
+def _tool_list_sources() -> dict[str, Any]:
+    """Seam: the source enumeration action='list' reads (tests monkeypatch this)."""
+    return _capture_module().list_sources()
 
-    Permission is the user's Capture control setting ('Model') — User (the default) refuses.
-    A call records a model-sourced mention, so on_mention mode lets the model be the one
-    pointing at the screen. Refusals are plain ``{error}`` JSON that say what is missing."""
+
+def _tool_source_from_id(source_id: str) -> Optional[dict[str, Any]]:
+    """The listed source a source_id names — the pane picker's resolution rule: camera-N /
+    camera-default by index arithmetic, monitor-N by display index, window-<hwnd> by the
+    window list, anything else by exact id over the full listing. None = unknown."""
+    sid = str(source_id or "").strip()
+    if not sid:
+        return None
+    capture = _capture_module()
+    match = re.fullmatch(r"camera-(\d+)", sid)
+    if match:
+        fn = getattr(capture, "camera_source", None)
+        return fn(int(match.group(1))) if fn is not None else None
+    if sid in ("camera-default", "default-camera"):
+        devices: list = []
+        cache = getattr(capture, "camera_cache", None)
+        if cache is not None:
+            try:
+                devices = (cache() or {}).get("devices") or []
+            except Exception:
+                devices = []
+        best = next(
+            (c for c in devices if isinstance(c, dict) and c.get("default")),
+            devices[0] if devices else None,
+        )
+        fn = getattr(capture, "camera_source", None)
+        if fn is None:
+            return None
+        return fn(int(best.get("index") or 0) if isinstance(best, dict) else 0)
+    match = re.fullmatch(r"(?:monitor|display)-(\d+)", sid)
+    if match:
+        index = int(match.group(1))
+        try:
+            return next((m for m in capture.list_monitors() if int(m.get("index", -1)) == index), None)
+        except Exception:
+            return None
+    match = re.fullmatch(r"window-(\d+)", sid)
+    if match:
+        hwnd = int(match.group(1))
+        try:
+            return next((w for w in capture.list_windows() if int(w.get("hwnd") or 0) == hwnd), None)
+        except Exception:
+            return None
+    try:
+        sources = _tool_list_sources()
+    except Exception:
+        return None
+    for key in ("monitors", "windows", "cameras"):
+        for row in sources.get(key) or []:
+            if isinstance(row, dict) and str(row.get("id") or "") == sid:
+                return row
+    return None
+
+
+def _snapshot_list_result() -> str:
+    """action='list' reply: the capturable sources as slim JSON, the watched one marked.
+
+    Same enumeration the pane's picker uses; quiet (virtual) cameras stay hidden like they do
+    in the picker (their count is reported as cameras_hidden). Window titles/executables are
+    metadata; no pixels are captured and no model mention is recorded by a list call."""
+    try:
+        sources = _tool_list_sources()
+    except Exception as exc:
+        return _tool_error(
+            f"could not list the capture sources: {type(exc).__name__}: {exc}"[:300],
+            list_failed=True,
+        )
+    status = _read_status()
+    live = bool(status and _engine_running(status, _status_mtime()))
+    watched = (status or {}).get("monitor") or (status or {}).get("source") or {}
+    watched_id = str(watched.get("id") or "") if isinstance(watched, dict) else ""
+    rows: list[dict[str, Any]] = []
+    for key, kind in (("monitors", "monitor"), ("windows", "window")):
+        for row in sources.get(key) or []:
+            if not isinstance(row, dict) or not row.get("id"):
+                continue
+            rec: dict[str, Any] = {"id": str(row["id"]), "kind": kind}
+            label = row.get("label") or row.get("title")
+            if label:
+                rec["label"] = str(label)[:160]
+            for dim in ("width", "height"):
+                if isinstance(row.get(dim), int):
+                    rec[dim] = int(row[dim])
+            if kind == "window":
+                if row.get("exe"):
+                    rec["exe"] = str(row["exe"])
+                rec["minimized"] = bool(row.get("minimized"))
+                if row.get("foreground"):
+                    rec["foreground"] = True
+            elif row.get("primary"):
+                rec["primary"] = True
+            if watched_id and str(row["id"]) == watched_id:
+                rec["watched"] = True
+            rows.append(rec)
+    cameras = [c for c in (sources.get("cameras") or []) if isinstance(c, dict) and not c.get("quiet")]
+    hidden = len(sources.get("cameras") or []) - len(cameras)
+    for cam in cameras:
+        if not cam.get("id"):
+            continue
+        rec = {"id": str(cam["id"]), "kind": "camera"}
+        label = cam.get("label") or cam.get("name")
+        if label:
+            rec["label"] = str(label)[:160]
+        for dim in ("width", "height"):
+            if isinstance(cam.get(dim), int):
+                rec[dim] = int(cam[dim])
+        if cam.get("default"):
+            rec["default"] = True
+        if watched_id and str(cam["id"]) == watched_id:
+            rec["watched"] = True
+        rows.append(rec)
+    payload: dict[str, Any] = {
+        "ok": True,
+        "count": len(rows),
+        "sources": rows,
+        "watch_running": live,
+        "watched_source_id": watched_id or None,
+        "note": (
+            "action='snapshot' with a source_id from this list captures that display, window "
+            "or camera; omit source_id to capture the watched source."
+        ),
+    }
+    if hidden:
+        payload["cameras_hidden"] = hidden
+    return json.dumps(payload, ensure_ascii=False)
+
+
+def snapshot_tool(args: Any = None, session_id: str = "", **_: Any) -> Any:
+    """The model-facing Peripheral Vision tool: list sources or snapshot one — Model mode only.
+
+    Permission is the user's Capture control setting ('Model') — User (the default) refuses
+    both actions. ``action='list'`` enumerates sources; ``action='snapshot'`` captures the
+    watched source (no source_id; needs a running watch) or any listed ``source_id`` (no watch
+    needed — the hand-over itself is the grant). A snapshot records a model-sourced mention,
+    so on_mention mode lets the model be the one pointing at the screen. Refusals are plain
+    ``{error}`` JSON that say what is missing."""
     payload = args if isinstance(args, dict) else {}
     if not model_snapshots_enabled():
         return _tool_error(
-            "Capture control is set to User: the user has not handed the snapshot tool over. "
-            "Ask them to switch Capture control to Model beside the + button in the composer, "
-            "then call this tool again.",
+            "Capture control is set to User: the user has not handed the screen ability to the "
+            "model. Ask them to switch Capture control to Model beside the + button in the "
+            "composer, then call this tool again.",
             needs_handover=True,
         )
+    action = str(payload.get("action") or "snapshot").strip().lower()
+    if action not in ("snapshot", "list"):
+        return _tool_error("action must be 'snapshot' (the default) or 'list'")
+    if action == "list":
+        return _snapshot_list_result()
+
     # The model reaching for the screen is itself a mention: record it before the capture,
     # so even a capture that fails still leaves the model as the mention's source.
     _record_model_mention(str(session_id or ""))
-    status = _read_status()
-    if not status or not _engine_running(status, _status_mtime()):
-        return _tool_error(
-            "No Peripheral Vision watch is running — ask the user to pick a source and start "
-            "watching in the Peripheral Vision pane; the tool snapshots what is being watched.",
-            needs_watch=True,
-        )
-    source = status.get("monitor") or status.get("source") or {}
-    if not isinstance(source, dict) or not source:
-        return _tool_error(
-            "Peripheral Vision's status names no watched source — ask the user to pick one "
-            "in the Peripheral Vision pane.",
-            needs_source=True,
-        )
-    label = str(source.get("label") or "the watched source")
     rect, rect_error = _parse_rect(payload.get("rect"))
     if rect_error:
         return _tool_error(rect_error)
+
+    status = _read_status()
+    live = bool(status and _engine_running(status, _status_mtime()))
+    watched_raw = (status or {}).get("monitor") or (status or {}).get("source") or {}
+    watched = watched_raw if isinstance(watched_raw, dict) else {}
+    watched_id = str(watched.get("id") or "")
+
+    source_id = str(payload.get("source_id") or "").strip()
+    if source_id:
+        target = _tool_source_from_id(source_id)
+        if target is None:
+            return _tool_error(
+                f"unknown source_id {source_id!r} — call this tool with action='list' to see "
+                "the current sources.",
+                needs_source=True,
+            )
+        watched_target = bool(live and watched_id and str(target.get("id") or "") == watched_id)
+    else:
+        if not status or not live:
+            return _tool_error(
+                "No Peripheral Vision watch is running — ask the user to pick a source and start "
+                "watching in the Peripheral Vision pane, or call action='list' and pass a "
+                "source_id to capture a specific source while Capture control is Model.",
+                needs_watch=True,
+            )
+        if not watched:
+            return _tool_error(
+                "Peripheral Vision's status names no watched source — ask the user to pick one "
+                "in the Peripheral Vision pane, or call action='list' and pass a source_id.",
+                needs_source=True,
+            )
+        target = watched
+        watched_target = True
+
+    kind = str(target.get("kind") or ("window" if target.get("hwnd") else "monitor"))
+    label = str(target.get("label") or target.get("title") or target.get("id") or "the source")
+    # One camera handle policy: a watch holding a DIFFERENT camera would be swapped out from
+    # under it — refuse instead (same rule as the pane's overlay).
+    if kind == "camera" and live and (watched.get("kind") or "") == "camera":
+        if int(watched.get("index") or 0) != int(target.get("index") or 0):
+            return _tool_error(
+                f"camera {target.get('index')} cannot be opened while camera "
+                f"{watched.get('index')} is being watched — ask the user to snapshot the "
+                "watched camera (omit source_id) or stop the watch first.",
+                camera_busy=True,
+            )
+    minimized = bool(target.get("minimized")) if kind == "window" else False
     try:
-        img, waiting = _model_snapshot_capture(source)
+        img, waiting = _model_snapshot_capture(target)
         data_url, out_w, out_h = _model_snapshot_png(img, rect)
     except Exception as exc:  # capture backends raise plain RuntimeErrors too
         return _tool_error(
             f"Could not capture {label}: {type(exc).__name__}: {exc}"[:400],
             capture_failed=True,
         )
+
+    notes: list[str] = []
+    if waiting:
+        notes.append(str(waiting))
+    if minimized:
+        notes.append(
+            "the window was minimized — it was restored in the background without activation "
+            "for this capture and minimized again"
+        )
     description = ""
-    for entry in status.get("recent") or []:
-        if isinstance(entry, dict):
-            text_value = str(entry.get("description") or "").strip()
-            if text_value:
-                description = text_value
-                break
-    if not description:
-        description = str(status.get("last_description") or "").strip()
+    if watched_target and status:
+        for entry in status.get("recent") or []:
+            if isinstance(entry, dict):
+                text_value = str(entry.get("description") or "").strip()
+                if text_value:
+                    description = text_value
+                    break
+        if not description:
+            description = str(status.get("last_description") or "").strip()
     when = time.strftime("%H:%M:%S", time.localtime())
     text_block = (
         f"Peripheral Vision — a fresh snapshot of {label} ({out_w}×{out_h}"
         + (" cropped" if rect else "")
         + f") taken at {when}."
     )
-    if waiting:
-        text_block += f" Note: {waiting}."
+    if source_id and not watched_target:
+        text_block += (
+            "\nThis is a directly requested source"
+            + (" (not the watched source)" if live else " — no watch is running")
+            + "; no stored description applies to it."
+        )
+    if notes:
+        text_block += "\nNote: " + "; ".join(notes) + "."
     if description:
         text_block += f"\nLatest description: {description}"
     text_summary = text_block + (
@@ -594,6 +821,9 @@ def snapshot_tool(args: Any = None, session_id: str = "", **_: Any) -> Any:
         "text_summary": text_summary,
         "meta": {
             "source": label,
+            "source_id": str(target.get("id") or "") or None,
+            "kind": kind,
+            "watched": watched_target,
             "width": out_w,
             "height": out_h,
             "rect": rect,
@@ -652,8 +882,8 @@ def register(ctx) -> None:  # noqa: ANN001 - host-provided context object
             schema=SNAPSHOT_TOOL_SCHEMA,
             handler=snapshot_tool,
             description=(
-                "Live view: snapshot the watched screen source for the model "
-                "(requires Capture control set to Model)."
+                "Peripheral Vision live view: list the capturable sources or snapshot any "
+                "display/window/camera for the model (requires Capture control set to Model)."
             ),
             emoji="📸",
         )

@@ -99,6 +99,20 @@ def grab(source: dict):
     return _backend().grab(source)
 
 
+def grab_highres(source: dict):
+    """Best-effort high-res frame for an ON-DEMAND snapshot (watch loop: use grab()).
+
+    Windows: a minimized window is restored in the background without activation, captured at
+    full size, and re-minimized (see capture_windows.grab_highres); everywhere else, and for
+    non-minimized sources, this is the normal grab.
+    """
+    be = _backend()
+    fn = getattr(be, "grab_highres", None)
+    if fn is not None:
+        return fn(source)
+    return be.grab(source)
+
+
 def grab_window_thumbnail(hwnd: int):
     """PIL image from a DWM thumbnail (minimized window last frame)."""
     be = _backend()

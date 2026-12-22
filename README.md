@@ -18,7 +18,7 @@ Peripheral Vision is a plugin for [Hermes](https://hermes-agent.nousresearch.com
 - **Pre-LLM context injection** — adds live descriptions to a turn through the `pre_llm_call` hook, gated by the inject mode (picked in the pane, or `PV_VISION_INJECT_MODE`) so a screen that has not moved does not pay for itself on every turn
 - **Desktop pane** — shows a live preview with monitor/window/camera picker and vision model candidates
 - **Snapshots** — two always-visible buttons in the composer, right of its **+** button: a camera frame, or a drag-cropped screenshot of a display or window, lands in the message input ready to send; their source menus show the same live preview thumbnails as the pane's picker
-- **Capture control (User / Model)** — the capsule beside the + button in the composer says who may take snapshots: **User** (the default — only your buttons) or **Model**, which hands the model the snapshot tool (`peripheral_vision_snapshot`) so it can see the watched source itself; in `on_mention` mode the model's own tool call counts as the mention
+- **Capture control (User / Model)** — the capsule beside the + button in the composer says who may take snapshots: **User** (the default — only your buttons) or **Model**, which hands the model the snapshot tool (`peripheral_vision_snapshot`): it can list the capturable sources and snapshot the watched source or **any listed display, window or camera** (a minimized window is restored in the background without activation for a full-size grab, then minimized again); in `on_mention` mode the model's own tool call counts as the mention
 
 ## Platform support
 
@@ -301,12 +301,19 @@ Beside the two buttons is **Capture control** — one obround capsule holding th
 **Capture** over **Control** label, a hairline divider, and the **User** (person icon) /
 **Model** (assistant icon) selector. The lit segment is who may capture: its outer end is
 rounded to match the capsule outline while its inner edge stays straight at the middle.
-**User** is the default and means only your buttons can take snapshots. Picking **Model** hands the snapshot tool to the
-model: it can call `peripheral_vision_snapshot` itself and gets a fresh frame of the watched
-source (optionally cropped with a `rect` of fractions) as a native image, plus the latest
-description as text. The call needs a running watch and Capture control on Model; a refusal
-says which one is missing. Picking User takes the ability back — and revokes the model-sourced
-mention that `on_mention` mode accepts while Model is active.
+**User** is the default and means only your buttons can take snapshots. Picking **Model** hands
+the snapshot tool to the model: it can call `peripheral_vision_snapshot` itself, **list** the
+capturable sources (`action='list'`), and snapshot either the watched source (no `source_id`;
+needs a running watch) or **any listed display, window or camera** by `source_id` — no watch
+needed for that path. A snapshot is a fresh grab at the source's own size, not the preview,
+capped at 1400 px on the long edge (`PV_MODEL_SNAP_MAX_EDGE`) unless cropped smaller with
+`rect` (fractions, taken before the cap so a small region stays at native detail). A minimized
+window is restored in the background **without activation**, captured at full size and
+minimized again in the same call (`capture.grab_highres`); background (covered) windows are
+captured at their own pixels. The watched source's snapshot still carries the latest
+description; a directly requested other source says so instead. Picking User takes the ability
+back — and revokes the model-sourced mention that `on_mention` mode accepts while Model is
+active.
 
 ## Security & Privacy
 
@@ -326,13 +333,21 @@ This plugin captures screen content and enumerates window titles. Key facts:
   Window titles stay in the source lists (source metadata, the same class of thing a task
   manager shows); stop, interval, inject-mode and vision settings stay reachable so a watch
   can always be torn down — only pixel-derived content is gated.
-- **The model's snapshot tool is gated by an explicit hand-over.** `peripheral_vision_snapshot`
-  refuses unless **Capture control** is set to Model beside the + button (User is the default)
-  and a running watch exists; it captures only the source being watched, never an
-  arbitrary window. With Model active, the model's call also records a model-sourced
-  mention that lets `on_mention` mode carry the reading for 10 minutes; picking User revokes it.
-  The frame travels as a native image part of the tool result (with a text
-  summary for text-only models).
+- **The model's snapshot tool is gated by an explicit hand-over — and in Model mode it covers
+  any listed source, not just the watched one.** `peripheral_vision_snapshot` refuses both
+  actions unless **Capture control** is set to Model beside the + button (User is the default).
+  `action='list'` returns the same source enumeration the pane picker shows (displays, windows,
+  cameras; quiet virtual cameras stay hidden), including window titles/executables — metadata,
+  no pixels and no mention. `action='snapshot'` with a `source_id` captures that source without
+  needing a watch; omitting `source_id` captures the watched source (needs a running watch).
+  A different camera than the one a running watch holds is refused rather than swapping the
+  device. A minimized window is restored in the background **without activation** for the grab
+  and minimized again straight after (the app's own restore events do fire during that moment;
+  our calls do not change the foreground); a covered window prints its own pixels. Picking
+  User revokes the ability and any still-fresh model-sourced mention. With Model active, a
+  snapshot call also records the model-sourced mention that lets `on_mention` mode carry the
+  reading for 10 minutes. The frame travels as a native image part of the tool result (with a
+  text summary for text-only models).
 - **Treat a running watch as screen-sharing** — while a source is selected in the pane,
   whatever is in the watched region is readable through the preview and status routes by
   anything that can reach the dashboard, so do not expose the dashboard to an untrusted

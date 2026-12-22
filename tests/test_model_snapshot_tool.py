@@ -299,3 +299,213 @@ def test_register_announces_the_snapshot_tool() -> None:
     assert tool["handler"] is cv.snapshot_tool
     # The schema advertises the hand-over so the model knows what a refusal means.
     assert "Capture control" in tool["schema"]["description"]
+
+
+# --- action='list' and explicit source_id (any listed source, Model mode only) -------------
+
+
+class _FakeCapture:
+    """Stand-in for the dashboard capture facade (list/monitors/windows/cameras resolution)."""
+
+    def __init__(self, monitors=None, windows=None, cameras=None) -> None:
+        self.monitors = monitors or []
+        self.windows = windows or []
+        self.cameras = cameras or []
+        self.calls = []
+
+    def list_sources(self):
+        return {
+            "monitors": list(self.monitors),
+            "windows": list(self.windows),
+            "cameras": list(self.cameras),
+        }
+
+    def list_monitors(self):
+        return list(self.monitors)
+
+    def list_windows(self, limit: int = 150):
+        return list(self.windows)
+
+    def camera_source(self, index: int):
+        self.calls.append(("camera_source", index))
+        return next((c for c in self.cameras if int(c.get("index", -1)) == int(index)), None)
+
+    def camera_cache(self):
+        return {"devices": list(self.cameras)}
+
+
+def _sources_fixture() -> _FakeCapture:
+    return _FakeCapture(
+        monitors=[
+            {"id": "monitor-0", "kind": "monitor", "index": 0, "label": "Display 1", "primary": True,
+             "width": 1920, "height": 1080},
+            {"id": "monitor-1", "kind": "monitor", "index": 1, "label": "Display 2", "width": 3840,
+             "height": 2160},
+        ],
+        windows=[
+            {"id": "window-42", "kind": "window", "hwnd": 42, "title": "Notes",
+             "label": "notepad — Notes", "exe": "notepad.exe", "width": 800, "height": 600,
+             "minimized": True, "foreground": False},
+        ],
+        cameras=[
+            {"id": "camera-0", "kind": "camera", "index": 0, "label": "HD Pro Webcam C920",
+             "width": 1280, "height": 720, "default": True},
+            {"id": "camera-1", "kind": "camera", "index": 1, "label": "Virtual Cam",
+             "width": 1280, "height": 720, "quiet": True},
+        ],
+    )
+
+
+def test_list_requires_capture_control_model(state: Path) -> None:
+    """action='list' is part of the same hand-over: User mode refuses it like a snapshot."""
+    _write_status(state, _status())
+    payload = _error_of(cv.snapshot_tool({"action": "list"}, session_id="s1"))
+    assert payload.get("needs_handover") is True
+    assert "Capture control" in payload["error"]
+    assert not cv._model_mention_fresh("s1"), "a refused list must not create a mention"
+
+
+def test_list_returns_the_sources_with_the_watched_one_marked(state: Path, monkeypatch) -> None:
+    _hand_over(state)
+    _write_status(state, _status())  # watched: monitor-1, live
+    fake = _sources_fixture()
+    monkeypatch.setattr(cv, "_tool_list_sources", fake.list_sources)
+    result = cv.snapshot_tool({"action": "list"}, session_id="s1")
+    assert isinstance(result, str), "list is JSON text, not an image"
+    data = json.loads(result)
+    assert data["ok"] is True
+    ids = [row["id"] for row in data["sources"]]
+    assert ids == ["monitor-0", "monitor-1", "window-42", "camera-0"], ids
+    assert data["count"] == 4
+    assert data["cameras_hidden"] == 1, "the quiet virtual camera stays hidden like in the picker"
+    assert data["watch_running"] is True and data["watched_source_id"] == "monitor-1"
+    by_id = {row["id"]: row for row in data["sources"]}
+    assert by_id["monitor-1"].get("watched") is True and "watched" not in by_id["monitor-0"]
+    assert by_id["monitor-0"].get("primary") is True
+    assert by_id["window-42"]["minimized"] is True and by_id["window-42"]["exe"] == "notepad.exe"
+    assert by_id["camera-0"]["default"] is True
+    assert not cv._model_mention_fresh("s1"), "listing sources is metadata only, no mention"
+
+
+def test_a_list_failure_is_reported_as_json(state: Path, monkeypatch) -> None:
+    _hand_over(state)
+
+    def boom():
+        raise RuntimeError("enumeration exploded")
+
+    monkeypatch.setattr(cv, "_tool_list_sources", boom)
+    payload = _error_of(cv.snapshot_tool({"action": "list"}))
+    assert payload.get("list_failed") is True and "enumeration exploded" in payload["error"]
+
+
+def test_snapshot_with_a_source_id_works_without_any_watch(state: Path, monkeypatch) -> None:
+    """Model mode is the grant: a listed source_id captures any display/window/camera with no
+    watch running — and says so. A minimized window is noted as restored in the background."""
+    _hand_over(state)
+    fake = _sources_fixture()
+    monkeypatch.setattr(cv, "_capture_module", lambda: fake)
+    seen: list[dict] = []
+
+    def capture(source):
+        seen.append(source)
+        return _image(400, 200), ""
+
+    monkeypatch.setattr(cv, "_model_snapshot_capture", capture)
+    shot = cv.snapshot_tool({"source_id": "window-42"}, session_id="s1")
+    assert isinstance(shot, dict) and shot["_multimodal"] is True
+    assert seen and seen[0]["id"] == "window-42", "the window was resolved through the listing"
+    text = shot["content"][0]["text"]
+    assert "fresh snapshot of notepad — Notes" in text
+    assert "directly requested source" in text and "no watch is running" in text
+    assert "was minimized — it was restored in the background without activation" in text
+    assert "Latest description" not in text, "no stored description applies to a non-watched source"
+    assert shot["meta"]["source_id"] == "window-42" and shot["meta"]["kind"] == "window"
+    assert shot["meta"]["watched"] is False
+    assert cv._model_mention_fresh("s1")
+
+
+def test_an_unknown_source_id_is_refused_with_a_pointer_to_list(state: Path, monkeypatch) -> None:
+    _hand_over(state)
+    fake = _FakeCapture()
+    monkeypatch.setattr(cv, "_capture_module", lambda: fake)
+    payload = _error_of(cv.snapshot_tool({"source_id": "window-999"}))
+    assert payload.get("needs_source") is True
+    assert "unknown source_id" in payload["error"] and "action='list'" in payload["error"]
+
+
+def test_a_source_id_matching_the_watched_source_carries_the_description(state: Path, monkeypatch) -> None:
+    _hand_over(state)
+    _write_status(state, _status())  # live, watched = monitor-1 with DESC
+    monkeypatch.setattr(cv, "_capture_module", lambda: _sources_fixture())
+    monkeypatch.setattr(cv, "_model_snapshot_capture", lambda source: (_image(), ""))
+    shot = cv.snapshot_tool({"source_id": "monitor-1"}, session_id="s1")
+    assert isinstance(shot, dict)
+    text = shot["content"][0]["text"]
+    assert f"Latest description: {DESC}" in text
+    assert "directly requested source" not in text
+    assert shot["meta"]["watched"] is True and shot["meta"]["kind"] == "monitor"
+
+
+def test_a_different_camera_is_refused_while_the_watch_holds_one(state: Path, monkeypatch) -> None:
+    _hand_over(state)
+    _write_status(state, _status(monitor={"id": "camera-1", "kind": "camera", "index": 1,
+                                          "label": "Cam 1", "width": 1280, "height": 720}))
+    fake = _sources_fixture()
+    monkeypatch.setattr(cv, "_capture_module", lambda: fake)
+    recorder = []
+    monkeypatch.setattr(cv, "_model_snapshot_capture", lambda source: recorder.append(source) or (_image(), ""))
+    payload = _error_of(cv.snapshot_tool({"source_id": "camera-0"}))
+    assert payload.get("camera_busy") is True
+    assert "camera 0 cannot be opened while camera 1 is being watched" in payload["error"]
+    assert recorder == [], "a refused camera must not be opened"
+    # The watched camera itself is allowed.
+    ok = cv.snapshot_tool({"source_id": "camera-1"}, session_id="s1")
+    assert isinstance(ok, dict) and recorder and recorder[0]["id"] == "camera-1"
+
+
+def test_an_invalid_action_is_refused(state: Path) -> None:
+    _hand_over(state)
+    payload = _error_of(cv.snapshot_tool({"action": "explode"}))
+    assert "snapshot" in payload["error"] and "list" in payload["error"]
+
+
+def test_model_capture_prefers_the_highres_grab_when_the_backend_offers_it(monkeypatch) -> None:
+    calls: list = []
+
+    class _Be:
+        def grab(self, source):
+            calls.append(("grab", source))
+            return _image()
+
+        def grab_highres(self, source):
+            calls.append(("grab_highres", source))
+            return _image()
+
+    monkeypatch.setattr(cv, "_capture_module", lambda: _Be())
+    src = {"id": "window-42", "kind": "window", "hwnd": 42}
+    cv._model_snapshot_capture(src)
+    assert calls and calls[0][0] == "grab_highres" and calls[0][1] == src
+
+    calls.clear()
+
+    class _Plain:
+        def grab(self, source):
+            calls.append(("grab", source))
+            return _image()
+
+    monkeypatch.setattr(cv, "_capture_module", lambda: _Plain())
+    cv._model_snapshot_capture(src)
+    assert calls and calls[0][0] == "grab", "older backends without grab_highres keep working"
+
+
+def test_the_tool_schema_advertises_list_and_source_id() -> None:
+    """The model only learns the new abilities from the schema: list/snapshot action, the
+    optional source_id (any listed source), and the watch-vs-source_id distinction."""
+    schema = cv.SNAPSHOT_TOOL_SCHEMA
+    props = schema["parameters"]["properties"]
+    assert props["action"]["enum"] == ["snapshot", "list"]
+    assert "source_id" in props and "rect" in props
+    desc = schema["description"]
+    assert "Capture control to Model" in desc
+    assert "action='list'" in desc and "source_id" in desc
+    assert "no watch needed" in desc and "minimized window is restored in the background" in desc

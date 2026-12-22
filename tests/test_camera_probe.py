@@ -677,3 +677,165 @@ def test_a_watched_camera_records_its_row_without_reopening(probe, enumerate_dev
     assert 0 not in probe, "the held camera is read, never reopened"
     assert entries[0]["readable"] is True, "a camera the watch is reading works by definition"
     assert (entries[0]["width"], entries[0]["height"]) == (640, 480)
+
+
+# --- High-resolution on-demand grab: restore a minimized window in the background ----------
+
+
+def test_grab_highres_restores_a_minimized_window_behind_everything_and_minimizes_it_again(
+    probe, monkeypatch
+) -> None:
+    """SW_SHOWNOACTIVATE (4) → SetWindowPos(HWND_BOTTOM, no-activate flags) → settle →
+    PrintWindow at full size → SW_SHOWMINNOACTIVE (7) in the finally. Foreground is never
+    touched: every call is the no-activate variant."""
+    calls: list = []
+
+    class _User32:
+        def __init__(self):
+            self.iconic = True
+
+        def IsWindow(self, hwnd):
+            return True
+
+        def IsIconic(self, hwnd):
+            return self.iconic
+
+        def ShowWindow(self, hwnd, cmd):
+            calls.append(("show", cmd))
+            if cmd == 4:
+                self.iconic = False
+            elif cmd == 7:
+                self.iconic = True
+            return True
+
+        def SetWindowPos(self, hwnd, after, x, y, cx, cy, flags):
+            calls.append(("pos", after, flags))
+            return True
+
+    user = _User32()
+    monkeypatch.setattr(
+        cw,
+        "ctypes",
+        SimpleNamespace(windll=SimpleNamespace(user32=user), c_void_p=lambda value: ("void", value)),
+    )
+    monkeypatch.setattr(cw, "_restored_window_ready", lambda hwnd, timeout=2.5: calls.append(("settle",)) or True)
+    sentinel = {"full": "size"}
+    monkeypatch.setattr(
+        cw, "_grab_window_printwindow", lambda source: calls.append(("print", source.get("hwnd"))) or sentinel
+    )
+    monkeypatch.setattr(cw, "_is_blank", lambda img: False)
+
+    img = cw.grab_highres({"id": "window-77", "kind": "window", "hwnd": 77})
+    assert img is sentinel
+    assert calls == [
+        ("show", 4),
+        ("pos", ("void", 1), 0x0001 | 0x0002 | 0x0010 | 0x0200),
+        ("settle",),
+        ("print", 77),
+        ("show", 7),
+    ], calls
+    assert user.iconic is True, "the window was left restored"
+
+
+def test_grab_highres_falls_back_and_reminimizes_on_a_failed_grab(probe, monkeypatch) -> None:
+    calls: list = []
+
+    class _User32:
+        def __init__(self):
+            self.iconic = True
+
+        def IsWindow(self, hwnd):
+            return True
+
+        def IsIconic(self, hwnd):
+            return self.iconic
+
+        def ShowWindow(self, hwnd, cmd):
+            calls.append(("show", cmd))
+            self.iconic = cmd == 7
+            return True
+
+        def SetWindowPos(self, *args):
+            calls.append(("pos",))
+            return True
+
+    user = _User32()
+    monkeypatch.setattr(
+        cw,
+        "ctypes",
+        SimpleNamespace(windll=SimpleNamespace(user32=user), c_void_p=lambda value: ("void", value)),
+    )
+    monkeypatch.setattr(cw, "_restored_window_ready", lambda hwnd, timeout=2.5: True)
+
+    def broken(source):
+        raise RuntimeError("PrintWindow returned 0")
+
+    monkeypatch.setattr(cw, "_grab_window_printwindow", broken)
+    fallback = {"thumb": True}
+    monkeypatch.setattr(cw, "_grab", lambda source: fallback)
+
+    assert cw.grab_highres({"kind": "window", "hwnd": 77}) is fallback
+    assert ("show", 7) in calls, "the finally must re-minimize even when the restored grab fails"
+    assert ("show", 2) not in calls and ("show", 6) not in calls, "no activating ShowWindow variant"
+    assert user.iconic is True
+
+
+def test_grab_highres_does_not_restore_a_window_that_is_not_minimized(probe, monkeypatch) -> None:
+    class _User32:
+        def IsWindow(self, hwnd):
+            return True
+
+        def IsIconic(self, hwnd):
+            return False
+
+        def ShowWindow(self, hwnd, cmd):
+            raise AssertionError("a restored window must not be touched")
+
+    monkeypatch.setattr(
+        cw,
+        "ctypes",
+        SimpleNamespace(windll=SimpleNamespace(user32=_User32()), c_void_p=lambda value: ("void", value)),
+    )
+    normal = {"normal": True}
+    monkeypatch.setattr(cw, "_grab", lambda source: normal)
+    assert cw.grab_highres({"kind": "window", "hwnd": 5}) is normal
+
+
+def test_the_restored_grab_refuses_a_blank_frame_and_still_reminimizes(probe, monkeypatch) -> None:
+    calls: list = []
+
+    class _User32:
+        def __init__(self):
+            self.iconic = True
+
+        def IsWindow(self, hwnd):
+            return True
+
+        def IsIconic(self, hwnd):
+            return self.iconic
+
+        def ShowWindow(self, hwnd, cmd):
+            calls.append(("show", cmd))
+            if cmd == 4:
+                self.iconic = False
+            elif cmd == 7:
+                self.iconic = True
+            return True
+
+        def SetWindowPos(self, *args):
+            return True
+
+    user = _User32()
+    monkeypatch.setattr(
+        cw,
+        "ctypes",
+        SimpleNamespace(windll=SimpleNamespace(user32=user), c_void_p=lambda value: ("void", value)),
+    )
+    monkeypatch.setattr(cw, "_restored_window_ready", lambda hwnd, timeout=2.5: True)
+    monkeypatch.setattr(cw, "_grab_window_printwindow", lambda source: object())
+    monkeypatch.setattr(cw, "_is_blank", lambda img: True)
+
+    with pytest.raises(RuntimeError):
+        cw._grab_window_restored({"kind": "window", "hwnd": 9})
+    assert calls[0] == ("show", 4) and calls[-1] == ("show", 7)
+    assert user.iconic is True
