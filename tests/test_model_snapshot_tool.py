@@ -509,3 +509,43 @@ def test_the_tool_schema_advertises_list_and_source_id() -> None:
     assert "Capture control to Model" in desc
     assert "action='list'" in desc and "source_id" in desc
     assert "no watch needed" in desc and "minimized window is restored in the background" in desc
+
+
+# --- "on mention" strictness: awareness via the tool, images only on request ---------------
+
+
+def test_model_mode_never_pushes_an_image_only_the_request_returns_one(state: Path, monkeypatch) -> None:
+    """On_mention context is text only (descriptions). No image reaches the model unless it
+    calls action='snapshot'; action='list' is JSON metadata with no pixels."""
+    _hand_over(state)
+    _write_status(state, _status())
+    cv._record_model_mention("s1")
+    injected = cv.build_context(mode="on_mention", session_id="s1", user_message="carry on")
+    assert isinstance(injected, str) and DESC in injected
+    assert "data:image" not in injected and "image_url" not in injected
+
+    fake = _sources_fixture()
+    monkeypatch.setattr(cv, "_tool_list_sources", fake.list_sources)
+    listing = cv.snapshot_tool({"action": "list"}, session_id="s1")
+    assert isinstance(listing, str) and "data:image" not in listing
+
+    monkeypatch.setattr(cv, "_capture_module", lambda: fake)
+    monkeypatch.setattr(cv, "_model_snapshot_capture", lambda source: (_image(), ""))
+    shot = cv.snapshot_tool({"source_id": "window-42"}, session_id="s1")
+    assert isinstance(shot, dict) and shot["content"][1]["type"] == "image_url"
+
+
+def test_the_model_sourced_mention_only_opens_the_on_mention_gate(state: Path) -> None:
+    """The model's snapshot call counts as a mention ONLY in on_mention mode: tool_only stays
+    strictly non-ambient, and always / on_change keep their own rules."""
+    _hand_over(state)
+    _write_status(state, _status())
+    cv._record_model_mention("s1")
+    assert cv.build_context(mode="tool_only", session_id="s1", user_message="look at my screen") is None
+    always = cv.build_context(mode="always", session_id="s1", user_message="carry on")
+    assert always and DESC in always
+    cv.reset_injection_state()
+    first = cv.build_context(mode="on_change", session_id="s1", user_message="carry on")
+    assert first and DESC in first
+    again = cv.build_context(mode="on_change", session_id="s1", user_message="carry on")
+    assert again is None, "an unchanged reading is not re-sent because of a model mention"

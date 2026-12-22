@@ -72,6 +72,25 @@ from capture import (
     window_iconic as capture_window_iconic,
 )
 
+# A plugin activate remounts THIS API module, but the platform capture backend
+# (capture_windows / capture_linux / capture_macos) stays cached in sys.modules from the
+# previous version — so a Python fix inside it would not go live until the whole backend
+# respawned. Reload the already-loaded capture backend modules in place so the same activate
+# that remounts this API also picks up capture-backend fixes. State shared with the backends
+# through shared_state (CAM_HANDLE / GRAB_STATE / THUMB_HOST) is untouched.
+try:  # pragma: no cover - a reload nicety at mount; never fail a mount over it
+    import importlib
+
+    for _backend_name in ("capture_windows", "capture_linux", "capture_macos"):
+        _backend_mod = sys.modules.get(_backend_name)
+        if _backend_mod is not None:
+            try:
+                importlib.reload(_backend_mod)
+            except Exception:
+                pass
+except Exception:
+    pass
+
 router = APIRouter()
 
 # ── Paths / constants ─────────────────────────────────────────────────────

@@ -180,6 +180,7 @@ _DWM_LOCK = threading.Lock()
 
 _CAMERA_NAMES: Optional[list[str]] = None
 _CAMERA_DEVICES: Optional[list[dict[str, str]]] = None
+_CAMERA_DEVICES_AT = 0.0
 _NAMES_LOCK = threading.Lock()
 
 # A probe must not OPEN a software/virtual camera: doing so has side effects nobody asked for.
@@ -481,52 +482,147 @@ except Exception:
     pass
 
 
+_CAMERA_ENUM_TIMEOUT_S = 20.0
+# An EMPTY device enumeration is cached only briefly: a transient failure (ffmpeg cold-start
+# timeout, a busy shell) must not stick for the life of the backend process.
+_CAMERA_ENUM_EMPTY_TTL_S = 10.0
+
+
+def _ffmpeg_candidates() -> list[str]:
+    """ffmpeg binaries to try for the dshow device listing, best first.
+
+    ``shutil.which`` alone is not enough: the plugin's backend can run under a PATH without
+    the user's tools dir or the Hermes app's bundled ffmpeg, and this listing is the only free
+    source of camera NAMES and MONIKERS. Without it every camera is an unnamed "Camera N" with
+    no virtual classification, so virtual cameras cannot be hidden from the picker.
+    """
+    import glob
+    import shutil
+
+    candidates: list[str] = []
+    for env_name in ("PV_FFMPEG", "FFMPEG_BINARY", "FFMPEG_PATH"):
+        value = (os.environ.get(env_name) or "").strip().strip('"')
+        if value:
+            candidates.append(value)
+    which = shutil.which("ffmpeg")
+    if which:
+        candidates.append(which)
+    candidates.append(r"C:\tools\ffmpeg\bin\ffmpeg.exe")
+    try:
+        local = os.environ.get("LOCALAPPDATA") or str(Path.home() / "AppData" / "Local")
+        candidates.append(os.path.join(local, "hermes", "tools", "ffmpeg", "bin", "ffmpeg.exe"))
+    except Exception:
+        pass
+    try:
+        program_files = os.environ.get("ProgramFiles") or r"C:\Program Files"
+        pattern = os.path.join(
+            program_files,
+            "WindowsApps",
+            "NousResearchInc.HermesAgent_*",
+            "app",
+            "resources",
+            "agent-payload",
+            "tools",
+            "ffmpeg-*",
+            "bin",
+            "ffmpeg.exe",
+        )
+        candidates.extend(glob.glob(pattern))
+    except Exception:
+        pass
+    seen: set[str] = set()
+    found: list[str] = []
+    for candidate in candidates:
+        key = os.path.normcase(candidate)
+        if key in seen:
+            continue
+        seen.add(key)
+        if os.path.isfile(candidate):
+            found.append(candidate)
+    return found
+
+
+def _parse_camera_devices(text: str) -> list[dict[str, str]]:
+    """Names + monikers from ``ffmpeg -list_devices`` output (video entries only)."""
+    devices: list[dict[str, str]] = []
+    current: Optional[dict[str, str]] = None
+    for line in text.splitlines():
+        video = re.search(r'"([^"]+)"\s*\(video\)', line)
+        if video:
+            current = {"name": video.group(1), "moniker": ""}
+            devices.append(current)
+            continue
+        if re.search(r'"[^"]+"\s*\(audio\)', line):
+            current = None  # audio section: its alternative names attach to nothing here
+            continue
+        alt = re.search(r'Alternative name\s*"([^"]*)"', line)
+        if alt is not None and current is not None and not current["moniker"]:
+            current["moniker"] = alt.group(1)  # first alternative name is the video pin
+    return devices
+
+
+def _enumerate_camera_devices() -> list[dict[str, str]]:
+    """Run ffmpeg's free dshow listing, trying every ffmpeg binary we can find.
+
+    Parsed line by line, not by zipping two global findalls: one video name can print several
+    ``Alternative name`` lines and the audio section prints more still (measured on this host:
+    8 video names vs 21 alternative-name lines), so any count-based pairing blanks every
+    moniker and the quiet classification silently collapses to name-guessing.
+
+    The timeout is generous (cold first launch of the 145 MB bundled ffmpeg) and a failed or
+    empty attempt returns ``[]`` WITHOUT being cached permanently (see :func:`_camera_devices`).
+    """
+    import subprocess
+
+    deadline = time.time() + _CAMERA_ENUM_TIMEOUT_S
+    for ffmpeg in _ffmpeg_candidates():
+        remaining = max(1.0, deadline - time.time())
+        try:
+            proc = subprocess.run(
+                [ffmpeg, "-hide_banner", "-list_devices", "true", "-f", "dshow", "-i", "dummy"],
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                timeout=remaining,
+            )
+            text = (proc.stderr or "") + (proc.stdout or "")
+        except Exception:
+            continue
+        devices = _parse_camera_devices(text)
+        if devices:
+            return devices
+        if time.time() >= deadline:
+            break
+    return []
+
+
 def _camera_devices() -> list[dict[str, str]]:
     """DirectShow video devices in enumeration order (matches cv2's index order).
 
     Each entry is ``{"name": ..., "moniker": ...}``. The moniker is what separates real hardware
-    (a PnP ``usb`` moniker) from a software/virtual camera — see :func:`_camera_is_quiet`. Listing
-    costs nothing: ffmpeg enumerates device names without opening a stream.
+    (a PnP ``usb`` moniker) from a software/virtual camera — see :func:`_camera_is_quiet`.
+    Listing costs nothing: ffmpeg enumerates device names without opening a stream.
 
-    Parsed line by line, not by zipping two global findalls: one video name can print several
-    ``Alternative name`` lines and the audio section prints more still (measured on this host:
-    8 video names vs 21 alternative-name lines), so any count-based pairing blanks every moniker
-    and the quiet classification silently collapses to name-guessing.
+    A non-empty enumeration is cached for the process. An EMPTY one is cached only for
+    ``_CAMERA_ENUM_EMPTY_TTL_S`` seconds: caching it forever (as this used to) meant a single
+    transient failure left every camera unnamed ("Camera N") with no ``quiet`` flag — so every
+    virtual camera, and stale virtual filters, showed up in the picker until the backend
+    process restarted.
     """
-    global _CAMERA_DEVICES, _CAMERA_NAMES
-    if _CAMERA_DEVICES is not None:
+    global _CAMERA_DEVICES, _CAMERA_NAMES, _CAMERA_DEVICES_AT
+    if _CAMERA_DEVICES:
         return _CAMERA_DEVICES
     with _NAMES_LOCK:
-        if _CAMERA_DEVICES is not None:
+        if _CAMERA_DEVICES:
             return _CAMERA_DEVICES
-        devices: list[dict[str, str]] = []
-        try:
-            import shutil
-            import subprocess
-            ffmpeg = shutil.which("ffmpeg")
-            if ffmpeg:
-                proc = subprocess.run(
-                    [ffmpeg, "-hide_banner", "-list_devices", "true", "-f", "dshow", "-i", "dummy"],
-                    capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=8,
-                )
-                text = (proc.stderr or "") + (proc.stdout or "")
-                current: Optional[dict[str, str]] = None
-                for line in text.splitlines():
-                    video = re.search(r'"([^"]+)"\s*\(video\)', line)
-                    if video:
-                        current = {"name": video.group(1), "moniker": ""}
-                        devices.append(current)
-                        continue
-                    if re.search(r'"[^"]+"\s*\(audio\)', line):
-                        current = None  # audio section: its alternative names attach to nothing here
-                        continue
-                    alt = re.search(r'Alternative name\s*"([^"]*)"', line)
-                    if alt is not None and current is not None and not current["moniker"]:
-                        current["moniker"] = alt.group(1)  # first alternative name is the video pin
-        except Exception:
-            devices = []
+        now = time.time()
+        if _CAMERA_DEVICES == [] and (now - _CAMERA_DEVICES_AT) < _CAMERA_ENUM_EMPTY_TTL_S:
+            return _CAMERA_DEVICES
+        devices = _enumerate_camera_devices()
         _CAMERA_DEVICES = devices
         _CAMERA_NAMES = [device["name"] for device in devices]
+        _CAMERA_DEVICES_AT = time.time()
         return devices
 
 
@@ -687,14 +783,20 @@ def _probe_cameras(deadline_s: float) -> None:
         _CAM_PROBE_ABORT.clear()
         names = _camera_device_names()
         out: dict[int, dict[str, Any]] = {}
+        cached_rows = [
+            device for device in _CAMERA_CACHE.get("devices") or [] if isinstance(device, dict)
+        ]
+        if not names and cached_rows:
+            # Device names could not be enumerated this round (ffmpeg missing or a transient
+            # failure). Keep the cached rows: probing without names would relabel every camera
+            # "Camera N" and drop each row's virtual (quiet) flag — exactly how virtual cameras
+            # ended up in the picker.
+            return
         # Cover every device ffmpeg enumerated, not just the configured ceiling: this host
         # lists 8 cameras while CAMERA_MAX_INDEX defaults to 4, so anything at index ≥ 4
         # (NVIDIA Broadcast, HD Webcam T750…) never reached the picker at all. The ceiling
         # still bounds the unknown tail when there is nothing to enumerate.
         indices = list(range(max(CAMERA_MAX_INDEX, len(names))))
-        cached_rows = [
-            device for device in _CAMERA_CACHE.get("devices") or [] if isinstance(device, dict)
-        ]
         # Remembered state is looked up by DEVICE, not by position. A DirectShow index is a
         # position in a list that shifts whenever any camera appears or disappears (this host's
         # phone camera comes and goes), so an index-keyed lookup hands one device's size or

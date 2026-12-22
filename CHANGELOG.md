@@ -3,6 +3,44 @@
 All notable changes to this plugin. Nothing before the first public release was published, so
 `1.0.0` covers the whole plugin as shipped.
 
+## [2.4.1] - 2026-12-22
+
+### Fixed
+- **Virtual / unknown cameras no longer leak into the composer camera menu or the pane picker.**
+  Root cause: the free camera-name enumeration (`ffmpeg -list_devices` via dshow → names +
+  monikers, which drive the `quiet`/virtual classification) came back EMPTY inside the plugin
+  backend, and `_camera_devices()` cached that empty list **for the life of the process**. Every
+  camera then fell back to an unnamed "Camera N" row with no `quiet` flag, so
+  `visibleCameras` / `/sources` hid nothing and the two unknown/virtual entries showed in the
+  picker — unlike the sidebar when the cache still had names. Fixes:
+  - `_ffmpeg_candidates()`: `PV_FFMPEG` / `FFMPEG_BINARY` / `FFMPEG_PATH` → `shutil.which` →
+    `C:\tools\ffmpeg\bin\ffmpeg.exe` → Hermes app-payload bundled ffmpeg — so the backend no
+    longer depends on its own PATH containing ffmpeg.
+  - `_enumerate_camera_devices()`: tries every candidate inside a 20 s budget (a cold first
+    launch of the 145 MB bundled ffmpeg can exceed a short timeout), parsed line-by-line by
+    `_parse_camera_devices()`.
+  - `_camera_devices()`: non-empty result cached for the process; an EMPTY result only for
+    `_CAMERA_ENUM_EMPTY_TTL_S` (10 s), then retried — a transient failure can no longer poison
+    all labels/quiet flags until restart.
+  - `_probe_cameras()`: when names cannot be enumerated and a cache exists, keep the cached
+    rows instead of re-probing and relabelling them "Camera N" / dropping their virtual flags.
+  - `plugin_api.py`: on (re)mount the already-loaded capture backend modules
+    (`capture_windows`/`capture_linux`/`capture_macos`) are reloaded in place, so a
+    capture-backend fix goes live on the same `agent-plugins/activate` that remounts the API
+    (shared `shared_state` handles untouched).
+  Verified live: `/sources` → **1 camera** (HD Pro Webcam C920) with **`cameras_hidden: 6`**
+  (`?show_virtual=1` lists all 7); composer and pane pickers both hide the virtual ones.
+  Tests: 4 new in `tests/test_camera_probe.py` (listing parser video-only; empty enumeration
+  retried after its short TTL; `PV_FFMPEG` candidate precedence; failed enumeration keeps the
+  cached rows) and the old no-enumeration fallback test updated for the empty TTL.
+- **Model-mode `on_mention` strictness is now covered by tests** (no behavior change): the
+  ambient injected context is text only (descriptions — no image ever pushed); an image exists
+  only in a snapshot tool result; `action='list'` is JSON metadata with no pixels and records
+  no mention; the model-sourced mention (a snapshot call) only opens the `on_mention` gate —
+  `tool_only` stays strictly non-ambient and `always`/`on_change` keep their own rules.
+  `hermes tools list` confirms the `peripheral_vision` toolset is enabled, so a new session's
+  model sees the tool + its description and is aware of the plugin/request path.
+
 ## [2.4.0] - 2026-12-21
 
 ### Added

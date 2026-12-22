@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import importlib.util
 import sys
+import time
 import types
 from pathlib import Path
 from types import SimpleNamespace
@@ -397,9 +398,13 @@ def test_a_negative_index_is_never_answered_from_the_end_of_the_list(probe, enum
 
 
 def test_no_enumeration_falls_back_to_probing_everything(probe, monkeypatch):
-    """No ffmpeg (CI, a bare install) means no moniker: the old behaviour, never a silent skip."""
+    """No ffmpeg (CI, a bare install) means no moniker: the old behaviour, never a silent skip.
+
+    A fresh empty cache (the TTL has not expired) stands in for "this process has no
+    enumeration"; otherwise a dev host with ffmpeg would simply re-enumerate."""
     monkeypatch.setattr(cw, "_CAMERA_DEVICES", [])
     monkeypatch.setattr(cw, "_CAMERA_NAMES", [])
+    monkeypatch.setattr(cw, "_CAMERA_DEVICES_AT", time.time())
     cw._probe_cameras(5.0)
 
     assert probe == [0, 1, 2, 3]
@@ -839,3 +844,102 @@ def test_the_restored_grab_refuses_a_blank_frame_and_still_reminimizes(probe, mo
         cw._grab_window_restored({"kind": "window", "hwnd": 9})
     assert calls[0] == ("show", 4) and calls[-1] == ("show", 7)
     assert user.iconic is True
+
+
+# --- Camera name enumeration resilience (virtual cameras stay hidden) ----------------------
+
+_SAMPLE_FFMPEG_LISTING = (
+    '[in#0 @ 0] "HD Pro Webcam C920" (video)\r\n'
+    '[in#0 @ 0]   Alternative name "@device_pnp_\\\\?\\usb#vid_046d&pid_082d&mi_00#7&1361c34f&4&0000#{65e8773d}"\r\n'
+    '[in#0 @ 0] "VSeeFaceCamera" (none)\r\n'
+    '[in#0 @ 0]   Alternative name "@device_sw_{860BB310-5D01-11D0-BD3B-00A0C911CE86}\\{9C981851}"\r\n'
+    '[in#0 @ 0] "Mic (Yeti Classic)" (audio)\r\n'
+    '[in#0 @ 0]   Alternative name "@device_cm_{33D9A762-90C8-11D0-BD43-00A0C911CE86}\\wave_{9}"\r\n'
+    '[in#0 @ 0] "Camera (NVIDIA Broadcast)" (video)\r\n'
+    '[in#0 @ 0]   Alternative name "@device_sw_{860BB310-5D01-11D0-BD3B-00A0C911CE86}\\{7BBFF097}"\r\n'
+    '[in#0 @ 0] "J\'s S23 Ultra (Windows Virtual Camera)" (video)\r\n'
+)
+
+
+def test_the_ffmpeg_listing_parser_reads_names_and_monikers_only_from_video_entries(probe) -> None:
+    devices = cw._parse_camera_devices(_SAMPLE_FFMPEG_LISTING)
+    assert [d["name"] for d in devices] == [
+        "HD Pro Webcam C920",
+        "Camera (NVIDIA Broadcast)",
+        "J's S23 Ultra (Windows Virtual Camera)",
+    ]
+    assert devices[0]["moniker"].startswith("@device_pnp_"), "the first alternative name is the pin"
+    assert devices[1]["moniker"].startswith("@device_sw_")
+    assert devices[2]["moniker"] == "", "a missing moniker stays empty instead of borrowing"
+
+
+def test_an_empty_camera_enumeration_is_retried_and_not_cached_for_the_process_life(
+    probe, monkeypatch
+) -> None:
+    """A transient ffmpeg failure (cold-start timeout) used to cache [] forever, leaving every
+    camera unnamed "Camera N" with no quiet flag — virtual cameras then showed in the picker."""
+    responses = [
+        [],
+        [{"name": "HD Pro Webcam C920", "moniker": "@device_pnp_\\\\?\\usb#vid_046d"}],
+    ]
+    calls: list[int] = []
+
+    def fake_enumerate():
+        calls.append(1)
+        return responses[min(len(calls) - 1, 1)]
+
+    monkeypatch.setattr(cw, "_enumerate_camera_devices", fake_enumerate)
+    monkeypatch.setattr(cw, "_CAMERA_DEVICES", None)
+    monkeypatch.setattr(cw, "_CAMERA_NAMES", None)
+    monkeypatch.setattr(cw, "_CAMERA_DEVICES_AT", 0.0)
+
+    assert cw._camera_devices() == []
+    assert cw._camera_devices() == [], "an empty answer is reused only inside its short TTL"
+    assert len(calls) == 1
+
+    monkeypatch.setattr(cw, "_CAMERA_DEVICES_AT", 0.0)  # the TTL expiry
+    recovered = cw._camera_devices()
+    assert recovered and recovered[0]["name"] == "HD Pro Webcam C920"
+    assert len(calls) == 2
+    assert cw._CAMERA_NAMES == ["HD Pro Webcam C920"]
+
+
+def test_ffmpeg_candidates_prefer_the_env_override(probe, monkeypatch, tmp_path) -> None:
+    fake = tmp_path / "ffmpeg.exe"
+    fake.write_bytes(b"")
+    monkeypatch.setenv("PV_FFMPEG", str(fake))
+    monkeypatch.setenv("ProgramFiles", str(tmp_path / "no-program-files"))
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "no-local-appdata"))
+    got = cw._ffmpeg_candidates()
+    assert got and got[0] == str(fake)
+    assert all(c for c in got if c), "only existing files are offered"
+
+
+def test_a_failed_name_enumeration_keeps_the_last_good_camera_cache(probe, monkeypatch) -> None:
+    """No names this round must not relabel cached cameras "Camera N" / drop their quiet flags."""
+    cached = [
+        {
+            "id": "camera-1",
+            "kind": "camera",
+            "index": 1,
+            "label": "Virtual Cam",
+            "name": "Virtual Cam",
+            "quiet": True,
+            "badge": "virtual",
+            "width": 1280,
+            "height": 720,
+        }
+    ]
+    monkeypatch.setattr(
+        cw,
+        "_CAMERA_CACHE",
+        {"devices": list(cached), "at": time.time(), "probing": True, "thread": None},
+    )
+    monkeypatch.setattr(cw, "_camera_device_names", lambda: [])
+    opened: list[int] = []
+    monkeypatch.setattr(
+        cw, "_probe_one_camera", lambda index, names, out, deadline=0.0: opened.append(index)
+    )
+    cw._probe_cameras(5.0)
+    assert opened == [], "no camera is probed without device names"
+    assert cw._CAMERA_CACHE["devices"] == cached
