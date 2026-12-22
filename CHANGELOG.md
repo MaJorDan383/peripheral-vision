@@ -3,6 +3,33 @@
 All notable changes to this plugin. Nothing before the first public release was published, so
 `1.0.0` covers the whole plugin as shipped.
 
+## [1.9.0] - 2026-12-21
+
+### Added
+- **The model can invoke the snapshot tools itself — behind a hand-over toggle.** New tool
+  `peripheral_vision_snapshot` (agent half `__init__.py`, toolset `peripheral_vision`): a fresh
+  frame of the watched source returned as a native image part (optional `rect` crop in frame
+  fractions; longest edge capped by `PV_MODEL_SNAP_MAX_EDGE`, default 1400) with the latest
+  description in the text part (a text-only model receives the text summary instead). It runs
+  only while a watch is live and the user has switched on the new **Model snapshots** pill in
+  the composer beside the two snapshot buttons (`composer.leading`) — off by default. The pill
+  reads its state from `/status` (`model_snapshots`) and posts `POST /model_snapshots
+  {enabled}`; the `model_snapshots` state file is what the tool reads. Its label says the
+  ability is handed over — "Model snapshots: handed over" when on (unlock glyph, accent), "Model
+  snapshots: off" with a lock when off. Refusals are `{error}` JSON naming what is missing
+  (`needs_handover` / `needs_watch`), so the model tells the user instead of retrying.
+- **`on_mention` accepts a model-sourced mention.** Invoking the snapshot tool records
+  `model_mention.json` (session + time); for `MODEL_MENTION_TTL_S` (10 minutes) the `on_mention`
+  gate treats it as a mention whose source is the model, so the latest description keeps riding
+  turns without the user's message saying "screen". A mention belongs to its session, and
+  taking the hand-over back revokes it immediately. `tool_only` still injects nothing — its
+  hint and the README now say the model sees the screen only through its snapshot tool.
+
+### Changed
+- The `INJECT_HINT` texts for `on_mention` (the mention may come from the model's own
+  snapshot-tool call) and `tool_only` (registered tool, hand-over required), plus the README's
+  injection-mode table, snapshots section, environment table and security notes.
+
 ## [1.8.0] - 2026-12-21
 
 ### Changed

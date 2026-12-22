@@ -18,6 +18,7 @@ Peripheral Vision is a plugin for [Hermes](https://hermes-agent.nousresearch.com
 - **Pre-LLM context injection** — adds live descriptions to a turn through the `pre_llm_call` hook, gated by the inject mode (picked in the pane, or `PV_VISION_INJECT_MODE`) so a screen that has not moved does not pay for itself on every turn
 - **Desktop pane** — shows a live preview with monitor/window/camera picker and vision model candidates
 - **Manual snapshots** — two always-visible buttons in the composer, right of its **+** button: a camera frame, or a drag-cropped screenshot of a display or window, lands in the message input ready to send
+- **Model snapshots** — the model can invoke the snapshot tool (`peripheral_vision_snapshot`) itself to see the watched source, only after you hand the ability over with the **Model snapshots** toggle beside the + button; in `on_mention` mode the model's own tool call counts as the mention
 
 ## Platform support
 
@@ -192,6 +193,7 @@ the Hermes backend (the desktop app inherits your user environment):
 | `PV_CAMERA_PROBE_TIMEOUT_S` | `5.0` | Timeout (seconds) for detecting one camera |
 | `PV_CAMERA_MAX_WIDTH` | `0` | Cap the mode a watch negotiates, e.g. `1280`. Frames are downscaled for the model's intake anyway, so the biggest mode can cost camera time for nothing — unset or `0` keeps the largest mode the driver honours |
 | `PV_CAMERA_PROBE_ALL` | _(unset)_ | Set to `1` to probe every camera again. Probes skip virtual cameras — opening Phone Link's virtual camera pops its stream window — so those rows carry their remembered size until picked, and the picker lists them only when **Show virtual cameras** is ticked |
+| `PV_MODEL_SNAP_MAX_EDGE` | `1400` | Longest edge of the frame the model's snapshot tool hands back (the watch's own description frames follow `PV_VISION_MAX_EDGE`) |
 
 Choosing the vision model is **not** an environment variable, and the plugin does not keep a
 vision model of its own. Frames go to the model Hermes itself would use for an image, in this
@@ -249,8 +251,8 @@ environment/default value. The select's tooltip names where the current value co
 |------|-------------------|
 | `on_change` | Only when the reading differs from the last one sent in that session — plus a re-send of unchanged content every 10 minutes, so a screen that never moves is still re-anchored instead of going silent for the rest of a long session |
 | `always` | Every turn while the reading is fresh (what the plugin did before modes existed) |
-| `on_mention` *(default)* | Only when your own message points at the screen — `screen`, `monitor`, `display`, `desktop`, `what do you see`, `can you see`, `look at`, `see this`, `this window`, `visible` (the full list is `MENTION_PATTERNS` in `__init__.py`, kept narrow on purpose: firing on the word "window" in "open a new window" costs tokens on a turn that never needed eyes) |
-| `tool_only` | Never ambient — reserved for builds that expose a live-view *tool*. This plugin registers no such tool, so the model is told nothing and the plugin logs a warning rather than looking like a silent failure |
+| `on_mention` *(default)* | Only when your own message points at the screen — `screen`, `monitor`, `display`, `desktop`, `what do you see`, `can you see`, `look at`, `see this`, `this window`, `visible` (the full list is `MENTION_PATTERNS` in `__init__.py`, kept narrow on purpose: firing on the word "window" in "open a new window" costs tokens on a turn that never needed eyes) — or when the model itself pointed at it by calling its snapshot tool while the **Model snapshots** hand-over is on: a model-sourced mention stays fresh for 10 minutes (`MODEL_MENTION_TTL_S`), and taking the hand-over back revokes it |
+| `tool_only` | Never ambient — the model sees the screen only through its snapshot tool (`peripheral_vision_snapshot`), and only while **Model snapshots** is switched on beside the + button |
 
 Every mode keeps the same hard gates: the capture loop must be **alive** — its heartbeat in
 `status.json` newer than 120 seconds, so a backend that crashed or was killed stops injecting
@@ -285,6 +287,13 @@ out the restore animation and matching the capture to the window's live frame bo
 poll that lands mid-restore keeps the frozen frame instead of adopting a clipped one — no
 Retake needed.
 
+Beside the two buttons is the **Model snapshots** pill. Off by default, it *hands the snapshot
+tool to the model* — switched on, the model can call `peripheral_vision_snapshot` itself: it gets
+a fresh frame of the watched source (optionally cropped with a `rect` of fractions) as a native
+image, plus the latest description as text. The call needs a running watch and the hand-over; a
+refusal says which one is missing. Switching the toggle off takes the ability back — and revokes
+the model-sourced mention that `on_mention` mode accepts while the hand-over is on.
+
 ## Security & Privacy
 
 This plugin captures screen content and enumerates window titles. Key facts:
@@ -303,6 +312,13 @@ This plugin captures screen content and enumerates window titles. Key facts:
   Window titles stay in the source lists (source metadata, the same class of thing a task
   manager shows); stop, interval, inject-mode and vision settings stay reachable so a watch
   can always be torn down — only pixel-derived content is gated.
+- **The model's snapshot tool is gated by an explicit hand-over.** `peripheral_vision_snapshot`
+  refuses unless the user has switched on **Model snapshots** beside the + button (off by
+  default) and a running watch exists; it captures only the source being watched, never an
+  arbitrary window. With the hand-over on, the model's call also records a model-sourced
+  mention that lets `on_mention` mode carry the reading for 10 minutes; taking the hand-over
+  back revokes it. The frame travels as a native image part of the tool result (with a text
+  summary for text-only models).
 - **Treat a running watch as screen-sharing** — while a source is selected in the pane,
   whatever is in the watched region is readable through the preview and status routes by
   anything that can reach the dashboard, so do not expose the dashboard to an untrusted

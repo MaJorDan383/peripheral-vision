@@ -1,5 +1,5 @@
 name: peripheral-vision
-version: 1.8.0
+version: 1.9.0
 description: >-
   Peripheral vision for the conversation — choose a whole display, an individual
   application window (including one behind another app), or a camera/webcam,
@@ -21,3 +21,5 @@ platforms: ["windows", "linux", "macos"]
 requires_hermes: ">=0.20.1"
 provides_hooks:
   - pre_llm_call
+provides_tools:
+  - peripheral_vision_snapshot

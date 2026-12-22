@@ -20,6 +20,8 @@ Route map
 - ``GET  /status``    → running state + ring buffer of recent descriptions
                          (the description text itself is gated with the content)
 - ``POST /inject_mode`` → when fresh readings ride turns (pane pick beats the env var)
+- ``POST /model_snapshots`` → hand the snapshot tool over to the model (or take it back);
+                         the agent-half tool refuses while the toggle says off
 - ``GET  /preview``   → last captured frame (downscaled data URL) for the pane,
                          gated: refused while the pane holds no selected source
 
@@ -107,6 +109,14 @@ INJECT_MODE_PATH = STATE_DIR / "inject_mode"
 INJECT_MODE_ENV = "PV_VISION_INJECT_MODE"
 INJECT_MODES = ("always", "on_change", "on_mention", "tool_only")
 DEFAULT_INJECT_MODE = "on_mention"
+
+# ── Model snapshots hand-over ───────────────────────────────────────────────
+# The composer's "Model snapshots" toggle writes this file; the agent-half snapshot tool
+# (__init__.py::snapshot_tool) reads it and refuses while it says off. Off by default — the
+# snapshot ability is handed to the model only when the user switches the toggle on.
+# Kept equal to __init__.MODEL_SNAPSHOTS_FILE; the two halves must not import each other.
+MODEL_SNAPSHOTS_FILE = "model_snapshots"
+MODEL_SNAPSHOTS_PATH = STATE_DIR / MODEL_SNAPSHOTS_FILE
 
 LOG_KEEP = 400  # ring buffer size for descriptions
 
@@ -958,6 +968,27 @@ def _save_inject_mode(mode: str) -> None:
         INJECT_MODE_PATH.unlink()
     except OSError:
         pass
+
+
+def _model_snapshots_enabled() -> bool:
+    """True while the user has handed the snapshot tool over to the model (the composer toggle)."""
+    try:
+        raw = MODEL_SNAPSHOTS_PATH.read_text(encoding="utf-8")
+    except OSError:
+        return False
+    return raw.strip().lower() in ("on", "1", "true", "yes")
+
+
+def _model_snapshots_state() -> dict[str, bool]:
+    """What /status publishes for the composer's hand-over toggle."""
+    return {"enabled": _model_snapshots_enabled()}
+
+
+def _save_model_snapshots(enabled: bool) -> None:
+    """Persist the hand-over toggle (one-line text, atomic swap: the agent half reads this
+    file on every tool call). Both states are written — an explicit off is a decision the
+    user can see, not the absence of one."""
+    _write_text_atomic(MODEL_SNAPSHOTS_PATH, "on\n" if enabled else "off\n")
 
 
 # How often the watch checks for changes. The pane's pick persists in this file (plain
@@ -2672,6 +2703,7 @@ async def get_status() -> dict[str, Any]:
         "intake": _watch_intake(),
         "inject_mode": _inject_mode_state(),
         "interval": _interval_state(engine_status.get("running")),
+        "model_snapshots": _model_snapshots_state(),
         "snap": True,
     }
     # The descriptions ARE screen content in text form: a dashboard caller must not learn
@@ -2763,6 +2795,24 @@ async def post_inject_mode(payload: dict[str, Any] = Body(default={})) -> dict[s
     except OSError as exc:
         return {"ok": False, "error": f"could not persist the inject mode: {exc}"}
     return {"ok": True, "inject_mode": _inject_mode_state()}
+
+
+@router.post("/model_snapshots")
+async def post_model_snapshots(payload: dict[str, Any] = Body(default={})) -> dict[str, Any]:
+    """Hand the snapshot tool over to the model — or take the ability back.
+
+    The composer toggle beside the + button posts here; the agent-half tool reads the file
+    and refuses while it says off. ``enabled`` must be a real boolean: anything else is a
+    refusal, not a truthy guess (a typo must never hand the ability over).
+    """
+    enabled = payload.get("enabled")
+    if not isinstance(enabled, bool):
+        return {"ok": False, "error": "enabled (true or false) is required"}
+    try:
+        _save_model_snapshots(enabled)
+    except OSError as exc:
+        return {"ok": False, "error": f"could not persist the model-snapshots toggle: {exc}"}
+    return {"ok": True, "model_snapshots": _model_snapshots_state()}
 
 
 @router.post("/interval")

@@ -119,9 +119,10 @@ const INJECT_HINT = {
   on_change:
     'a fresh reading rides a turn only when the screen changed since the last one sent (re-anchored every 10 minutes)',
   always: 'every turn while the reading is fresh',
-  on_mention: 'only when your message points at the screen, e.g. “look at my screen”',
+  on_mention:
+    'only when your message — or the model’s own snapshot-tool call — points at the screen, e.g. “look at my screen”',
   tool_only:
-    'never ambient — for setups with a live-view tool; this build registers none, so nothing is shared'
+    'never ambient — the model sees the screen only through its snapshot tool, and only while you have handed it over'
 }
 // Where the current value comes from, named so the tooltip can say it.
 const INJECT_SOURCE = {
@@ -472,6 +473,36 @@ function SnapshotTools({ ctx }) {
     refetchInterval: 2500
   })
   const snapSupported = Boolean((status.data || {}).snap)
+  // The hand-over: whether the user has given the snapshot tool to the model. The backend
+  // persists it (POST /model_snapshots) and /status is the authority — the pick below is only
+  // optimistic while the POST is in flight, then the status refetch shows the saved value.
+  const queryClient = useQueryClient()
+  const [handoffPick, setHandoffPick] = useState(null)
+  const snapshotsState = (status.data || {}).model_snapshots
+  const modelSnapshotsOn =
+    handoffPick !== null ? handoffPick : Boolean(snapshotsState && snapshotsState.enabled)
+  const changeHandoff = useCallback(
+    async next => {
+      haptic('tap')
+      setHandoffPick(next)
+      try {
+        const result = await ctx.rest('/model_snapshots', { method: 'POST', body: { enabled: next } })
+        if (result && result.ok === false) {
+          host.notify({
+            kind: 'warning',
+            message: `Peripheral Vision — ${result.error || 'could not change model snapshots'}`
+          })
+          return
+        }
+        await queryClient.invalidateQueries({ queryKey: [ID, 'status'] })
+      } catch (err) {
+        host.notify({ kind: 'warning', message: `Peripheral Vision — ${String((err && err.message) || err)}` })
+      } finally {
+        setHandoffPick(null)
+      }
+    },
+    [ctx, queryClient]
+  )
 
   // The content gate for an overlay opened here: the overlay's source is published before
   // /snap/start, and while the overlay is up the 10s heartbeat keeps it fresh IF the pane is
@@ -670,6 +701,32 @@ function SnapshotTools({ ctx }) {
         kind: 'screens',
         disabled: !snapSupported || snapBusy,
         onPick: openSnap
+      }),
+      // The hand-over toggle: the snapshot tool is the user's to grant. Off by default; the
+      // label says the ability has been handed to the model when it is on.
+      jsx(Tip, {
+        label: modelSnapshotsOn
+          ? 'The model holds the snapshot tool: it may snapshot the watched source itself. Click to take the ability back.'
+          : 'Hand the snapshot tool over to the model: it may snapshot the watched source on its own. Off: only your buttons can.',
+        children: jsx(Button, {
+          type: 'button',
+          variant: 'ghost',
+          size: 'xs',
+          'aria-pressed': modelSnapshotsOn,
+          'aria-label': modelSnapshotsOn
+            ? 'model snapshots handed over to the model — click to take back'
+            : 'model snapshots off — click to hand the snapshot tool to the model',
+          className: `hermes-pv-handoff${modelSnapshotsOn ? ' is-on' : ''}`,
+          // Same neutralisation as the snapshot buttons: the lane's own gap spaces them.
+          style: { marginInlineStart: 0 },
+          onClick: () => changeHandoff(!modelSnapshotsOn),
+          children: [
+            jsx(Codicon, { name: modelSnapshotsOn ? 'unlock' : 'lock', size: '0.875rem' }),
+            jsx('span', {
+              children: modelSnapshotsOn ? 'Model snapshots: handed over' : 'Model snapshots: off'
+            })
+          ]
+        })
       }),
       // The live snapshot overlay: a feed of the chosen source with a drag-to-crop
       // selection. Snap closes it first, then hands the PNG to the chat input.
@@ -1456,6 +1513,10 @@ const CHIP_CSS = `
 .hermes-pv-tab-title{display:inline-flex;align-items:baseline;gap:.28em;font-weight:600;letter-spacing:.012em;white-space:nowrap}
 .hermes-pv-tab-accent{font-weight:700;color:var(--ui-accent)}
 .hermes-pv-snap-tools{display:inline-flex;align-items:center;gap:inherit}
+.hermes-pv-handoff{display:inline-flex;align-items:center;gap:5px;height:var(--composer-control-size,2.25rem);padding:0 10px;border-radius:999px;border:1px solid var(--ui-stroke-secondary);font-size:0.6875rem;font-weight:600;letter-spacing:.01em;line-height:1;white-space:nowrap;color:var(--ui-text-tertiary)}
+.hermes-pv-handoff:hover{color:var(--ui-text-primary);border-color:var(--ui-stroke-secondary)}
+.hermes-pv-handoff .codicon{font-size:0.875rem;line-height:1}
+.hermes-pv-handoff.is-on{color:var(--ui-accent);border-color:color-mix(in srgb,var(--ui-accent) 45%,transparent);background:color-mix(in srgb,var(--ui-accent) 12%,transparent)}
 `
 
 function VisionChip({ ctx, showPane, hidePane }) {

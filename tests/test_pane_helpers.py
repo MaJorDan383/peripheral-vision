@@ -222,3 +222,20 @@ def test_snapshot_sources_are_fetched_on_demand() -> None:
     assert "queryKey: [ID, 'sources', false]," in pane
     assert "enabled: false,\n    refetchInterval: false" in pane
     assert "'asking the backend…'" in pane
+
+
+def test_the_snapshot_tools_carry_the_model_handover_toggle() -> None:
+    """"Model snapshots" is the user handing the snapshot ability to the model: a labelled
+    pill beside the snapshot buttons, off by default, reading the backend's /status and
+    posting POST /model_snapshots. Its label says the ability has been handed over when on."""
+    pane = PANE.read_text(encoding="utf-8")
+
+    assert "const snapshotsState = (status.data || {}).model_snapshots" in pane
+    assert "ctx.rest('/model_snapshots', { method: 'POST', body: { enabled: next } })" in pane
+    assert "hermes-pv-handoff${modelSnapshotsOn ? ' is-on' : ''}" in pane
+    assert "'Model snapshots: handed over' : 'Model snapshots: off'" in pane
+    assert "'aria-pressed': modelSnapshotsOn" in pane
+    assert ".hermes-pv-handoff.is-on{" in pane
+    # The injection-mode tooltips now name the model's snapshot tool / mention source.
+    assert "the model sees the screen only through its snapshot tool" in pane
+    assert "or the model’s own snapshot-tool call" in pane
