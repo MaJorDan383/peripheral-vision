@@ -3,6 +3,29 @@
 All notable changes to this plugin. Nothing before the first public release was published, so
 `1.0.0` covers the whole plugin as shipped.
 
+## [1.8.0] - 2026-12-21
+
+### Changed
+- **The snapshot tools moved to the composer and are always visible.** The camera-snapshot and
+  screen-crop buttons used to sit in the pane beside the "Blink rate" picker and only appeared
+  when that pick was "manual". They are now contributed to the composer's leading lane
+  (`composer.leading`) — the row that starts with the app's "+" button — so every composer shows
+  them in every mode. One contribution holds both, wrapped in a span whose CSS gap inherits the
+  lane's own gap, on buttons wearing the same ghost-icon chrome as "+" (the leading row's
+  -0.125rem nudge neutralised), so the pair is evenly spaced right of "+". The host gives the
+  composer its two-row card while a plugin control is in that lane.
+- **The overlay and its session moved with them.** The crop overlay, frame poll and capture
+  handlers now live in a `SnapshotTools` component; the source list (same React Query key the
+  pane's picker reads) is fetched when a menu first opens instead of enumerating cameras at app
+  boot, and a not-yet-loaded list reads "asking the backend…" rather than "nothing was found".
+  The pane's Blink-rate "manual" pick now only stops the watch checking on its own; its tooltip
+  names the composer buttons instead of a pane-local Snapshot pair.
+- **The content gate follows the overlay wherever it opens.** A shared `SNAP_SESSION` atom names
+  the SnapshotTools instance that owns the open overlay (so a workspace with several mounted
+  composers renders one dialog, not one per composer), and the pane's gate still holds the
+  overlay's source while it is up. With no pane mounted, the tools publish the source on open,
+  keep the 10-second heartbeat alive while the overlay is open, and close the gate when it ends.
+
 ## [1.7.0] - 2026-12-21
 
 ### Changed

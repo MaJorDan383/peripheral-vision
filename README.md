@@ -17,7 +17,7 @@ Peripheral Vision is a plugin for [Hermes](https://hermes-agent.nousresearch.com
   `auxiliary.vision` model when Hermes reports that one cannot see
 - **Pre-LLM context injection** — adds live descriptions to a turn through the `pre_llm_call` hook, gated by the inject mode (picked in the pane, or `PV_VISION_INJECT_MODE`) so a screen that has not moved does not pay for itself on every turn
 - **Desktop pane** — shows a live preview with monitor/window/camera picker and vision model candidates
-- **Manual snapshots** — set "Blink rate" to manual and snapshot on demand: a camera frame, or a drag-cropped screenshot of a display or window, lands in the message input ready to send
+- **Manual snapshots** — two always-visible buttons in the composer, right of its **+** button: a camera frame, or a drag-cropped screenshot of a display or window, lands in the message input ready to send
 
 ## Platform support
 
@@ -229,7 +229,7 @@ choose a display, window, or camera in the desktop pane. The pane shows:
 3. **Camera picker** — switch between connected cameras; software cameras (a phone's virtual camera, headset feeds, broadcast filters) stay hidden behind a **Show virtual cameras** tick in that list
 4. **Vision candidates** — read-only list of models in your config that can see, shown when the session model cannot
 5. **Inject picker** ("Rides your turns") — when fresh readings are shared; see [Injection modes](#injection-modes)
-6. **Blink rate** — how often the watch checks for changes; on **manual** it also shows the **Snapshot** buttons beside its picker on the same line; see [Manual snapshots](#manual-snapshots)
+6. **Blink rate** — how often the watch checks for changes; on **manual** the watch stops checking on its own — the snapshot buttons beside **+** in the composer stay available either way; see [Snapshots](#snapshots)
 7. **Status** — live status of the capture engine, frame count, source info
 
 Once a source is selected, descriptions are injected into Hermes context before a response,
@@ -263,20 +263,19 @@ characters and 3 descriptions. An unrecognised value logs a warning once and fal
 frame's age, which changes every turn, so a whole-text comparison would never match and the mode
 would save nothing.
 
-### Manual snapshots
+### Snapshots
 
-Set **"Blink rate"** to **manual** and the watch stops checking on its own — nothing is
-described until you snapshot — while a **Snapshot** pair appears beside the picker on that same
-line: one button with a camera icon (a camera frame) and one with a screen-crop icon
-(a screenshot). Each button
-first pops the matching source list — cameras for the camera button; displays and application
-windows for the screen button — and picking a source opens a live view where you drag out the
-area to keep. Snapping crops at the source's full resolution, saves a PNG under the plugin's
-state directory (`snaps/`), and stages it into the chat **message input**, ready to send like
-any other image. No drag? The whole frame is taken. The folder holds the crop you just took and
-the one before it — nothing older, so a session of retakes can't fill the disk, and the image
-in the input rides the response's own bytes rather than the file. Switching back to a rhythm hides it
-again, and either pick is applied to a running watch without a restart. The crop view is fed at
+Two **snapshot buttons** sit in the composer directly right of its **+** button, always visible
+whatever the Blink rate is set to: one button with a camera icon (a camera frame) and one with
+a screen-crop icon (a screenshot). Each button first pops the matching source list — cameras for
+the camera button; displays and application windows for the screen button — and picking a source
+opens a live view where you drag out the area to keep. Snapping crops at the source's full
+resolution, saves a PNG under the plugin's state directory (`snaps/`), and stages it into the
+chat **message input**, ready to send like any other image. No drag? The whole frame is taken.
+The folder holds the crop you just took and the one before it — nothing older, so a session of
+retakes can't fill the disk, and the image in the input rides the response's own bytes rather
+than the file. A pick of the Blink rate (including **manual**, which stops the watch checking on
+its own) is applied to a running watch without a restart. The crop view is fed at
 up to 1920 px wide while the crop itself is cut from the full-resolution capture, so the image
 that reaches the input stays sharp from a 4K display; and if a live capture fails — a minimized
 window whose surface has gone blank, a camera that hands out no frame — the snapshot answers
@@ -297,8 +296,10 @@ This plugin captures screen content and enumerates window titles. Key facts:
 - **Content is gated on the pane's selection.** `/preview`, `/start`, `/snap/start`,
   `/snap/frame` and `/snap` — and the description text inside `/status` — refuse unless the
   plugin pane holds a selected source, re-published every 10 seconds with a 45-second TTL, so
-  a closed or crashed pane closes the gate by itself. A dashboard session that never opened
-  the pane gets a `selection_required` refusal and an empty ring buffer, never your screen.
+  a closed or crashed pane closes the gate by itself. The composer's snapshot overlay publishes
+  its own source while it is open and keeps the same 10-second beat when the pane is not
+  mounted, closing the gate when it ends. A dashboard session that never opened the pane gets a
+  `selection_required` refusal and an empty ring buffer, never your screen.
   Window titles stay in the source lists (source metadata, the same class of thing a task
   manager shows); stop, interval, inject-mode and vision settings stay reachable so a watch
   can always be torn down — only pixel-derived content is gated.

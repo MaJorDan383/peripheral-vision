@@ -19,12 +19,12 @@
  * turn — no restart. That pick outranks PV_VISION_INJECT_MODE, which outranks the
  * built-in default.
  *
- * When "Blink rate" is set to manual, the backend checks nothing on its own and a Snapshot
- * pair appears beside the picker: a camera button and a crop button. Each pops the
- * matching source list (cameras; displays and windows), opens a live view, and the drag
- * selection is saved to disk and staged into the chat INPUT through the app's own paste
- * route — a synthetic paste the composer cannot tell from ⌘V, so no desktop change and no
- * clipboard takeover is involved.
+ * Two snapshot buttons sit in the composer's leading lane, directly right of the app's "+"
+ * button, always visible in every mode (the Blink-rate "manual" pick only stops the backend
+ * from checking on its own). One lists cameras, the other displays and application windows;
+ * each pops its source list, opens a live view, and the drag selection is saved to disk and
+ * staged into the chat INPUT through the app's own paste route — a synthetic paste the
+ * composer cannot tell from ⌘V, so no desktop change and no clipboard takeover is involved.
  *
  * Backend: /api/plugins/peripheral-vision/* (dashboard/plugin_api.py).
  *
@@ -48,6 +48,7 @@ import {
   DropdownMenuItem,
   DropdownMenuSeparator,
   DropdownMenuTrigger,
+  GHOST_ICON_BTN,
   GlyphSpinner,
   haptic,
   host,
@@ -82,6 +83,15 @@ const PANE_MOUNTED = atom(false)
 // Where a chip-hidden pane is remembered across reloads (ctx.storage is the plugin-scoped
 // localStorage — the same persistence the app's own hidden strip tabs have).
 const PANE_HIDDEN_KEY = 'paneHidden'
+// The open snapshot overlay, shared by every composer that mounts the snapshot tools (and read
+// by the pane, whose content gate holds the overlay's source while it is up). `host` is the
+// SnapshotTools instance that opened it — that one alone renders the dialog, so a workspace with
+// several mounted composers can never stack duplicate overlays.
+const SNAP_SESSION = atom(null)
+// True while the pane component is mounted and holding the content gate itself. The snapshot
+// overlay's own heartbeat / gate clear is only needed when the pane is not mounted (hidden or
+// unmounted): with a live pane its gate effect already follows SNAP_SESSION.
+const PANE_LIVE = atom(false)
 
 const INTERVALS = [
   { value: '1000', label: 'every 1s' },
@@ -271,9 +281,10 @@ function PaneTabTitle() {
 }
 
 // ---------------------------------------------------------------------------
-// Manual snapshots — the two buttons beside the "Blink rate" picker when its
-// pick is "manual". One lists cameras, the other displays + application windows; picking a
-// source opens a live-view overlay whose drag selection becomes the still.
+// Snapshots — two always-visible tools in the composer's leading lane (directly right of
+// its "+" button), no longer hidden behind a Blink-rate pick. One lists cameras, the other
+// displays + application windows; picking a source opens a live-view overlay whose drag
+// selection becomes the still, staged into the message input.
 // ---------------------------------------------------------------------------
 
 const clamp01 = value => Math.max(0, Math.min(1, value))
@@ -316,11 +327,16 @@ function SnapMenu({ ctx, sources, kind, disabled, onPick }) {
   const cameras = camera ? data.cameras || [] : []
   const monitors = camera ? [] : data.monitors || []
   const windows = camera ? [] : data.windows || []
-  const empty = camera
-    ? data.cameras_probing
-      ? 'scanning for cameras…'
-      : 'No camera was detected.'
-    : 'No display or window was found.'
+  // The list is fetched when a menu opens (the tools are always mounted), so a just-opened
+  // menu has no payload yet — say it is asking rather than "nothing was found".
+  const loading = !sources || !sources.data
+  const empty = loading
+    ? 'asking the backend…'
+    : camera
+      ? data.cameras_probing
+        ? 'scanning for cameras…'
+        : 'No camera was detected.'
+      : 'No display or window was found.'
   const rows = []
   const header = text =>
     rows.push(
@@ -379,12 +395,15 @@ function SnapMenu({ ctx, sources, kind, disabled, onPick }) {
         children: jsx(DropdownMenuTrigger, {
           asChild: true,
           children: jsx(Button, {
-            size: 'sm',
+            size: 'icon',
             variant: 'ghost',
             disabled,
-            className: 'h-6 w-7 p-0',
+            className: cn(GHOST_ICON_BTN, 'hermes-pv-snap-button'),
+            // The app's leading-action row nudges its buttons left (-0.125rem); neutralise it
+            // so both snapshot buttons take the row's own gap — evenly spaced after "+".
+            style: { marginInlineStart: 0 },
             'aria-label': camera ? 'snapshot from a camera' : 'crop a screen area',
-            children: jsx(Codicon, { name: camera ? 'device-camera' : 'screen-cut' })
+            children: jsx(Codicon, { name: camera ? 'device-camera' : 'screen-cut', size: '1rem' })
           })
         })
       }),
@@ -404,6 +423,360 @@ function SnapMenu({ ctx, sources, kind, disabled, onPick }) {
           )
         ]
       })
+    ]
+  })
+}
+
+// The composer's snapshot tools: two ghost icon buttons styled exactly like the app's "+"
+// button they sit beside, plus the crop overlay they open. Registered once in
+// `composer.leading`, so every composer shows them whatever its Blink-rate setting. Each
+// composer gets its own SnapshotTools instance; the SNAP_SESSION atom names the instance
+// that opened the overlay (`host`) and only that one renders the dialog.
+let SNAP_HOST_SEQ = 0
+
+function SnapshotTools({ ctx }) {
+  // Stable per-mount identity for overlay ownership (lazy state initialiser).
+  const [hostId] = useState(() => {
+    SNAP_HOST_SEQ += 1
+    return SNAP_HOST_SEQ
+  })
+  const snap = useValue(SNAP_SESSION)
+  const ownsSnap = Boolean(snap && snap.host === hostId)
+  const [snapSel, setSnapSel] = useState(null)
+  const [snapBusy, setSnapBusy] = useState(false)
+  const [snapError, setSnapError] = useState('')
+  const snapBoxRef = useRef(null)
+  const snapDragRef = useRef(null)
+
+  // The source list the two menus pick from: the same query key the pane's picker reads, so
+  // React Query serves both from one cache. enabled: false keeps camera enumeration out of
+  // app boot — SnapMenu refetches through this query when a menu opens.
+  const sourceQuery = useQuery({
+    queryKey: [ID, 'sources', false],
+    queryFn: () => ctx.rest('/sources'),
+    enabled: false,
+    refetchInterval: false
+  })
+  const cameraView = visibleCameras(sourceQuery.data, false)
+  const sources = {
+    ...sourceQuery,
+    data: sourceQuery.data
+      ? { ...sourceQuery.data, cameras: cameraView.cameras, cameras_hidden: cameraView.hidden }
+      : sourceQuery.data
+  }
+  // Only a backend that advertises `snap` can serve the snapshot routes. Same query key as
+  // the pane/chip status poll — a second observer on one poll, not another call.
+  const status = useQuery({
+    queryKey: [ID, 'status'],
+    queryFn: () => ctx.rest('/status'),
+    refetchInterval: 2500
+  })
+  const snapSupported = Boolean((status.data || {}).snap)
+
+  // The content gate for an overlay opened here: the overlay's source is published before
+  // /snap/start, and while the overlay is up the 10s heartbeat keeps it fresh IF the pane is
+  // not mounted (a live pane tracks SNAP_SESSION in its own selectionId and beats for it).
+  // Closing the overlay restores the pane's selection through that same effect, or closes the
+  // gate here when there is no pane holding it.
+  const pushSelection = useCallback(
+    async id => {
+      try {
+        await ctx.rest('/select', { method: 'POST', body: { source_id: id } })
+      } catch (err) {
+        // Missed publish → the next 10s beat retries; a dead UI expires via the TTL.
+      }
+    },
+    [ctx]
+  )
+  useEffect(() => {
+    const beat = setInterval(() => {
+      const cur = SNAP_SESSION.get()
+      if (cur && cur.host === hostId && !PANE_LIVE.get()) {
+        pushSelection((cur.source && cur.source.id) || '')
+      }
+    }, 10000)
+    return () => {
+      clearInterval(beat)
+      const cur = SNAP_SESSION.get()
+      if (cur && cur.host === hostId && !PANE_LIVE.get()) pushSelection('')
+    }
+  }, [hostId, pushSelection])
+
+  // The crop overlay's live feed (only while the overlay is open).
+  const snapFrame = useQuery({
+    queryKey: [ID, 'snapframe', snap ? snap.session_id : 'none'],
+    queryFn: () => ctx.rest(`/snap/frame?session_id=${encodeURIComponent(snap.session_id)}`),
+    enabled: Boolean(snap),
+    refetchInterval: snap ? 500 : false
+  })
+  const frameData = snapFrame.data || {}
+  const frameUrl = frameData.ok && frameData.data_url ? frameData.data_url : null
+  const frameNote = frameData.ok ? frameData.waiting || null : frameData.error || null
+  // A display/window session is a still — one full-resolution capture, cropped exactly as
+  // shown; only a camera is a live feed.
+  const snapStill = Boolean(snap) && snap.kind !== 'camera'
+
+  const openSnap = useCallback(
+    async source => {
+      haptic('tap')
+      setSnapError('')
+      setSnapSel(null)
+      setSnapBusy(true)
+      // The overlay's source becomes the gate's selection before /snap/start checks it
+      // (the pane's selectionId effect only runs after the atom set below, i.e. too late for
+      // this call).
+      await pushSelection(source.id)
+      try {
+        const result = await ctx.rest('/snap/start', { method: 'POST', body: { source_id: source.id } })
+        if (!result || result.ok === false) {
+          const why = (result && result.error) || 'could not open the snapshot'
+          setSnapError(why)
+          host.notify({ kind: 'warning', message: `Peripheral Vision — ${why}` })
+          return
+        }
+        SNAP_SESSION.set({
+          session_id: result.session_id,
+          label: (result.source && result.source.label) || source.label,
+          kind: (result.source && result.source.kind) || source.kind || '',
+          source,
+          host: hostId
+        })
+      } catch (err) {
+        const why = String((err && err.message) || err)
+        setSnapError(why)
+        host.notify({ kind: 'warning', message: `Peripheral Vision — ${why}` })
+      } finally {
+        setSnapBusy(false)
+      }
+    },
+    [ctx, hostId, pushSelection]
+  )
+
+  const stopSnap = useCallback(() => {
+    const held = snap
+    SNAP_SESSION.set(null)
+    setSnapSel(null)
+    setSnapError('')
+    if (!PANE_LIVE.get()) pushSelection('')
+    if (held && held.session_id) {
+      // Let the backend close the session (and its camera) — nothing waits for it.
+      ctx.rest('/snap/stop', { method: 'POST', body: { session_id: held.session_id } }).catch(() => {})
+    }
+  }, [ctx, pushSelection, snap])
+
+  const doSnap = useCallback(async () => {
+    if (!snap || snapBusy) {
+      return
+    }
+    setSnapBusy(true)
+    setSnapError('')
+    try {
+      const rect = snapSel && snapSel.w >= 0.005 && snapSel.h >= 0.005 ? snapSel : null
+      const result = await ctx.rest('/snap', { method: 'POST', body: { session_id: snap.session_id, rect } })
+      if (!result || result.ok === false) {
+        setSnapError((result && result.error) || 'the snapshot failed')
+        return
+      }
+      const held = snap
+      // Close the overlay FIRST: open dialogs block the app's paste router, so the
+      // hand-off waits for it to be gone (Radix exit animations included — hence a
+      // few attempts). `defaultPrevented` is the app's own receipt that it routed.
+      SNAP_SESSION.set(null)
+      setSnapSel(null)
+      if (!PANE_LIVE.get()) pushSelection('')
+      ctx.rest('/snap/stop', { method: 'POST', body: { session_id: held.session_id } }).catch(() => {})
+      let routed = false
+      for (let attempt = 0; attempt < 6 && !routed; attempt += 1) {
+        await new Promise(resolve => setTimeout(resolve, attempt === 0 ? 60 : 140))
+        routed = dispatchPasteToComposer(result.png_b64, result.name || 'snapshot.png')
+      }
+      haptic('tap')
+      if (routed) {
+        host.notify({ kind: 'info', message: 'Peripheral Vision → snapshot added to the message input' })
+      } else {
+        host.notify({
+          kind: 'warning',
+          message: `Peripheral Vision — the input did not take it; the snapshot is saved at ${result.path}`
+        })
+      }
+    } catch (err) {
+      setSnapError(String((err && err.message) || err))
+    } finally {
+      setSnapBusy(false)
+    }
+  }, [ctx, pushSelection, snap, snapBusy, snapSel])
+
+  const onSnapPointerDown = useCallback(event => {
+    if (event.button !== 0) {
+      return
+    }
+    const box = snapBoxRef.current
+    if (!box) {
+      return
+    }
+    const rect = box.getBoundingClientRect()
+    if (!rect.width || !rect.height) {
+      return
+    }
+    snapDragRef.current = {
+      x: clamp01((event.clientX - rect.left) / rect.width),
+      y: clamp01((event.clientY - rect.top) / rect.height)
+    }
+    setSnapSel(null)
+    try {
+      event.currentTarget.setPointerCapture(event.pointerId)
+    } catch (err) {
+      /* pointer capture is a nicety: dragging still works without it */
+    }
+  }, [])
+
+  const onSnapPointerMove = useCallback(event => {
+    const start = snapDragRef.current
+    const box = snapBoxRef.current
+    if (!start || !box) {
+      return
+    }
+    const rect = box.getBoundingClientRect()
+    if (!rect.width || !rect.height) {
+      return
+    }
+    const x = clamp01((event.clientX - rect.left) / rect.width)
+    const y = clamp01((event.clientY - rect.top) / rect.height)
+    setSnapSel({
+      x: Math.min(start.x, x),
+      y: Math.min(start.y, y),
+      w: Math.abs(x - start.x),
+      h: Math.abs(y - start.y)
+    })
+  }, [])
+
+  const onSnapPointerUp = useCallback(() => {
+    snapDragRef.current = null
+  }, [])
+
+  return jsxs('span', {
+    className: 'hermes-pv-snap-tools',
+    children: [
+      jsx(SnapMenu, {
+        ctx,
+        sources,
+        kind: 'cameras',
+        disabled: !snapSupported || snapBusy,
+        onPick: openSnap
+      }),
+      jsx(SnapMenu, {
+        ctx,
+        sources,
+        kind: 'screens',
+        disabled: !snapSupported || snapBusy,
+        onPick: openSnap
+      }),
+      // The live snapshot overlay: a feed of the chosen source with a drag-to-crop
+      // selection. Snap closes it first, then hands the PNG to the chat input.
+      ownsSnap
+        ? jsx(Dialog, {
+            open: true,
+            onOpenChange: open => {
+              if (!open) {
+                stopSnap()
+              }
+            },
+            children: jsx(DialogContent, {
+              className: 'max-w-3xl',
+              style: snap.kind === 'monitor' ? { maxWidth: 'min(96vw, 1500px)' } : undefined,
+              children: jsxs('div', {
+                className: 'flex flex-col gap-3',
+                children: [
+                  jsxs(DialogHeader, {
+                    children: [
+                      jsx(DialogTitle, { children: `Snapshot — ${snap.label}` }),
+                      jsx(DialogDescription, {
+                        children: snapStill
+                          ? snap.kind === 'monitor'
+                            ? 'Full screen, at full resolution — the whole display. Drag over the image to choose an area; the crop goes to the message input when you snap, and without a selection the whole frame does.'
+                            : 'Full-resolution capture of the window. Drag over the image to choose an area; the crop goes to the message input when you snap, and without a selection the whole frame does.'
+                          : 'Live view. Drag over the image to choose an area — the crop goes to the message input when you snap; without a selection the whole frame does.'
+                      })
+                    ]
+                  }),
+                  jsxs('div', {
+                    ref: snapBoxRef,
+                    className:
+                      'relative select-none overflow-hidden rounded-md border border-(--ui-stroke-secondary)',
+                    style: snapStill
+                      ? {
+                          touchAction: 'none',
+                          cursor: 'crosshair',
+                          width: 'fit-content',
+                          margin: '0 auto',
+                          backgroundColor: 'rgba(0, 0, 0, 0.2)'
+                        }
+                      : { touchAction: 'none', cursor: 'crosshair', backgroundColor: 'rgba(0, 0, 0, 0.2)' },
+                    onPointerDown: onSnapPointerDown,
+                    onPointerMove: onSnapPointerMove,
+                    onPointerUp: onSnapPointerUp,
+                    children: [
+                      frameUrl
+                        ? jsx('img', {
+                            src: frameUrl,
+                            alt: snapStill ? 'snapshot view' : 'live snapshot view',
+                            draggable: false,
+                            className: snapStill ? 'block select-none' : 'block w-full select-none',
+                            style: snapStill ? { maxWidth: '100%', maxHeight: '72vh' } : undefined
+                          })
+                        : jsx('div', {
+                            className:
+                              'flex h-44 items-center justify-center px-4 text-center text-xs text-(--ui-text-quaternary)',
+                            children: frameNote || 'waiting for a frame…'
+                          }),
+                      snapSel
+                        ? jsx('div', {
+                            className: 'pointer-events-none absolute border-2 border-(--ui-accent)',
+                            style: {
+                              left: pctOf(snapSel.x),
+                              top: pctOf(snapSel.y),
+                              width: pctOf(snapSel.w),
+                              height: pctOf(snapSel.h)
+                            }
+                          })
+                        : null
+                    ]
+                  }),
+                  frameUrl && frameNote
+                    ? jsx('div', { className: 'text-xs text-(--ui-text-quaternary)', children: frameNote })
+                    : null,
+                  snapError
+                    ? jsx('div', { className: 'text-xs text-(--ui-danger)', children: snapError })
+                    : null,
+                  jsx(DialogFooter, {
+                    children: jsxs('div', {
+                      className: 'flex items-center gap-2',
+                      children: [
+                        jsx(Button, { variant: 'ghost', onClick: stopSnap, children: 'Cancel' }),
+                        snapStill
+                          ? jsx(Button, {
+                              variant: 'ghost',
+                              disabled: snapBusy,
+                              onClick: () => snap.source && openSnap(snap.source),
+                              children: 'Retake'
+                            })
+                          : null,
+                        jsx(Button, {
+                          disabled: snapBusy,
+                          onClick: doSnap,
+                          children:
+                            snapSel && snapSel.w >= 0.005 && snapSel.h >= 0.005
+                              ? 'Snap selection'
+                              : 'Snap whole frame'
+                        })
+                      ]
+                    })
+                  })
+                ]
+              })
+            })
+          })
+        : null
     ]
   })
 }
@@ -444,13 +817,9 @@ function PeripheralVisionPane({ ctx }) {
   // The inject-mode pick: optimistic while the POST is in flight, then /status is the
   // authority (the same value the agent half's hook reads on the next turn).
   const [injectPick, setInjectPick] = useState('')
-  // The manual snapshot overlay: {session_id, label, kind} while it is up.
-  const [snap, setSnap] = useState(null)
-  const [snapSel, setSnapSel] = useState(null)
-  const [snapBusy, setSnapBusy] = useState(false)
-  const [snapError, setSnapError] = useState('')
-  const snapBoxRef = useRef(null)
-  const snapDragRef = useRef(null)
+  // The snapshot overlay's session, opened from the composer's snapshot tools — its source is
+  // what the content gate holds while the overlay is up (see gateSelectionId).
+  const snap = useValue(SNAP_SESSION)
 
   // ── the content gate ───────────────────────────────────────────────────────
   // Screen content may only flow while THIS pane holds a selected source. Every pick
@@ -510,11 +879,10 @@ function PeripheralVisionPane({ ctx }) {
   const injectState = data.inject_mode || null
   const injectMode = injectPick || (injectState && injectState.mode) || 'on_mention'
   const injectOrigin = injectPick ? 'pane' : (injectState && injectState.source) || 'default'
-  // The blink rate — pane pick > backend state > default; '0' = manual, which puts the
-  // Snapshot pair on that row (only a backend that advertises `snap` can serve it).
+  // The blink rate — pane pick > backend state > default; '0' = manual (the backend checks
+  // nothing on its own then; the composer's snapshot tools are always available either way).
   const intervalState = data.interval || null
   const intervalMs = intervalPick || (intervalState ? String(intervalState.ms) : '5000')
-  const manualMode = intervalMs === '0'
   const snapshotsSupported = Boolean(data.snap)
   // The chat on screen — peripheral vision describes frames with ITS model.
   const focusedSessionId = useValue(host.state.focusedSessionId)
@@ -537,8 +905,10 @@ function PeripheralVisionPane({ ctx }) {
     pushSelection(selectionId)
   }, [selectionId, pushSelection])
   useEffect(() => {
+    PANE_LIVE.set(true)
     const beat = setInterval(() => pushSelection(selectionRef.current), 10000)
     return () => {
+      PANE_LIVE.set(false)
       clearInterval(beat)
       pushSelection('') // pane unmounted → close the gate now, not in 45s
     }
@@ -553,19 +923,6 @@ function PeripheralVisionPane({ ctx }) {
     // Gate closed → no fetch; the pane's held selection is what may show the screen.
     enabled: running && gateOpen
   })
-  // The crop overlay's live feed (only while the overlay is open).
-  const snapFrame = useQuery({
-    queryKey: [ID, 'snapframe', snap ? snap.session_id : 'none'],
-    queryFn: () => ctx.rest(`/snap/frame?session_id=${encodeURIComponent(snap.session_id)}`),
-    enabled: Boolean(snap),
-    refetchInterval: snap ? 500 : false
-  })
-  const frameData = snapFrame.data || {}
-  const frameUrl = frameData.ok && frameData.data_url ? frameData.data_url : null
-  const frameNote = frameData.ok ? frameData.waiting || null : frameData.error || null
-  // A display/window session is a still — one full-resolution capture, cropped exactly as
-  // shown; only a camera is a live feed.
-  const snapStill = Boolean(snap) && snap.kind !== 'camera'
   // Which model describes frames, and whether that model can even see them.
   const vision = useQuery({
     queryKey: [ID, 'vision'],
@@ -680,136 +1037,6 @@ function PeripheralVisionPane({ ctx }) {
     [ctx, queryClient]
   )
 
-  const openSnap = useCallback(
-    async source => {
-      haptic('tap')
-      setSnapError('')
-      setSnapSel(null)
-      setSnapBusy(true)
-      // The overlay's source becomes the gate's selection before /snap/start checks it
-      // (the selectionId effect only runs after setSnap below, i.e. too late for this call).
-      await pushSelection(source.id)
-      try {
-        const result = await ctx.rest('/snap/start', { method: 'POST', body: { source_id: source.id } })
-        if (!result || result.ok === false) {
-          setError((result && result.error) || 'could not open the snapshot')
-          return
-        }
-        setSnap({
-          session_id: result.session_id,
-          label: (result.source && result.source.label) || source.label,
-          kind: (result.source && result.source.kind) || source.kind || '',
-          source
-        })
-      } catch (err) {
-        setError(String((err && err.message) || err))
-      } finally {
-        setSnapBusy(false)
-      }
-    },
-    [ctx]
-  )
-
-  const stopSnap = useCallback(() => {
-    const held = snap
-    setSnap(null)
-    setSnapSel(null)
-    setSnapError('')
-    if (held && held.session_id) {
-      // Let the backend close the session (and its camera) — nothing waits for it.
-      ctx.rest('/snap/stop', { method: 'POST', body: { session_id: held.session_id } }).catch(() => {})
-    }
-  }, [ctx, snap])
-
-  const doSnap = useCallback(async () => {
-    if (!snap || snapBusy) {
-      return
-    }
-    setSnapBusy(true)
-    setSnapError('')
-    try {
-      const rect = snapSel && snapSel.w >= 0.005 && snapSel.h >= 0.005 ? snapSel : null
-      const result = await ctx.rest('/snap', { method: 'POST', body: { session_id: snap.session_id, rect } })
-      if (!result || result.ok === false) {
-        setSnapError((result && result.error) || 'the snapshot failed')
-        return
-      }
-      const held = snap
-      // Close the overlay FIRST: open dialogs block the app's paste router, so the
-      // hand-off waits for it to be gone (Radix exit animations included — hence a
-      // few attempts). `defaultPrevented` is the app's own receipt that it routed.
-      setSnap(null)
-      setSnapSel(null)
-      ctx.rest('/snap/stop', { method: 'POST', body: { session_id: held.session_id } }).catch(() => {})
-      let routed = false
-      for (let attempt = 0; attempt < 6 && !routed; attempt += 1) {
-        await new Promise(resolve => setTimeout(resolve, attempt === 0 ? 60 : 140))
-        routed = dispatchPasteToComposer(result.png_b64, result.name || 'snapshot.png')
-      }
-      haptic('tap')
-      if (routed) {
-        host.notify({ kind: 'info', message: 'Peripheral Vision → snapshot added to the message input' })
-      } else {
-        host.notify({
-          kind: 'warning',
-          message: `Peripheral Vision — the input did not take it; the snapshot is saved at ${result.path}`
-        })
-      }
-    } catch (err) {
-      setSnapError(String((err && err.message) || err))
-    } finally {
-      setSnapBusy(false)
-    }
-  }, [ctx, snap, snapBusy, snapSel])
-
-  const onSnapPointerDown = useCallback(event => {
-    if (event.button !== 0) {
-      return
-    }
-    const box = snapBoxRef.current
-    if (!box) {
-      return
-    }
-    const rect = box.getBoundingClientRect()
-    if (!rect.width || !rect.height) {
-      return
-    }
-    snapDragRef.current = {
-      x: clamp01((event.clientX - rect.left) / rect.width),
-      y: clamp01((event.clientY - rect.top) / rect.height)
-    }
-    setSnapSel(null)
-    try {
-      event.currentTarget.setPointerCapture(event.pointerId)
-    } catch (err) {
-      /* pointer capture is a nicety: dragging still works without it */
-    }
-  }, [])
-
-  const onSnapPointerMove = useCallback(event => {
-    const start = snapDragRef.current
-    const box = snapBoxRef.current
-    if (!start || !box) {
-      return
-    }
-    const rect = box.getBoundingClientRect()
-    if (!rect.width || !rect.height) {
-      return
-    }
-    const x = clamp01((event.clientX - rect.left) / rect.width)
-    const y = clamp01((event.clientY - rect.top) / rect.height)
-    setSnapSel({
-      x: Math.min(start.x, x),
-      y: Math.min(start.y, y),
-      w: Math.abs(x - start.x),
-      h: Math.abs(y - start.y)
-    })
-  }, [])
-
-  const onSnapPointerUp = useCallback(() => {
-    snapDragRef.current = null
-  }, [])
-
   const recent = data.recent || []
   const shot =
     gateOpen && preview.data && preview.data.ok ? preview.data.data_url : null
@@ -891,7 +1118,7 @@ function PeripheralVisionPane({ ctx }) {
           jsx('span', { children: 'Blink rate:' }),
           jsx(Tip, {
             label:
-              'How often the watch looks for changes. Manual checks nothing on its own — you snapshot on demand instead.',
+              'How often the watch looks for changes. Manual checks nothing on its own — the snapshot buttons beside + in the composer capture on demand.',
             children: jsx(Select, {
               value: intervalMs,
               onValueChange: changeInterval,
@@ -905,17 +1132,7 @@ function PeripheralVisionPane({ ctx }) {
                 })]
               })
             })
-          }),
-          manualMode && snapshotsSupported
-            ? jsxs('span', {
-                className: 'ml-3 flex items-center gap-2',
-                children: [
-                  jsx('span', { children: 'Snapshot' }),
-                  jsx(SnapMenu, { ctx, sources, kind: 'cameras', disabled: busy || snapBusy, onPick: openSnap }),
-                  jsx(SnapMenu, { ctx, sources, kind: 'screens', disabled: busy || snapBusy, onPick: openSnap })
-                ]
-              })
-            : null
+          })
         ]
       }),
 
@@ -1212,112 +1429,6 @@ function PeripheralVisionPane({ ctx }) {
         })
       }),
 
-      // The live snapshot overlay: a feed of the chosen source with a drag-to-crop
-      // selection. Snap closes it first, then hands the PNG to the chat input.
-      snap
-        ? jsx(Dialog, {
-            open: true,
-            onOpenChange: open => {
-              if (!open) {
-                stopSnap()
-              }
-            },
-            children: jsx(DialogContent, {
-              className: 'max-w-3xl',
-              style: snap.kind === 'monitor' ? { maxWidth: 'min(96vw, 1500px)' } : undefined,
-              children: jsxs('div', {
-                className: 'flex flex-col gap-3',
-                children: [
-                  jsxs(DialogHeader, {
-                    children: [
-                      jsx(DialogTitle, { children: `Snapshot — ${snap.label}` }),
-                      jsx(DialogDescription, {
-                        children: snapStill
-                          ? snap.kind === 'monitor'
-                            ? 'Full screen, at full resolution — the whole display. Drag over the image to choose an area; the crop goes to the message input when you snap, and without a selection the whole frame does.'
-                            : 'Full-resolution capture of the window. Drag over the image to choose an area; the crop goes to the message input when you snap, and without a selection the whole frame does.'
-                          : 'Live view. Drag over the image to choose an area — the crop goes to the message input when you snap; without a selection the whole frame does.'
-                      })
-                    ]
-                  }),
-                  jsxs('div', {
-                    ref: snapBoxRef,
-                    className:
-                      'relative select-none overflow-hidden rounded-md border border-(--ui-stroke-secondary)',
-                    style: snapStill
-                      ? {
-                          touchAction: 'none',
-                          cursor: 'crosshair',
-                          width: 'fit-content',
-                          margin: '0 auto',
-                          backgroundColor: 'rgba(0, 0, 0, 0.2)'
-                        }
-                      : { touchAction: 'none', cursor: 'crosshair', backgroundColor: 'rgba(0, 0, 0, 0.2)' },
-                    onPointerDown: onSnapPointerDown,
-                    onPointerMove: onSnapPointerMove,
-                    onPointerUp: onSnapPointerUp,
-                    children: [
-                      frameUrl
-                        ? jsx('img', {
-                            src: frameUrl,
-                            alt: snapStill ? 'snapshot view' : 'live snapshot view',
-                            draggable: false,
-                            className: snapStill ? 'block select-none' : 'block w-full select-none',
-                            style: snapStill ? { maxWidth: '100%', maxHeight: '72vh' } : undefined
-                          })
-                        : jsx('div', {
-                            className:
-                              'flex h-44 items-center justify-center px-4 text-center text-xs text-(--ui-text-quaternary)',
-                            children: frameNote || 'waiting for a frame…'
-                          }),
-                      snapSel
-                        ? jsx('div', {
-                            className: 'pointer-events-none absolute border-2 border-(--ui-accent)',
-                            style: {
-                              left: pctOf(snapSel.x),
-                              top: pctOf(snapSel.y),
-                              width: pctOf(snapSel.w),
-                              height: pctOf(snapSel.h)
-                            }
-                          })
-                        : null
-                    ]
-                  }),
-                  frameUrl && frameNote
-                    ? jsx('div', { className: 'text-xs text-(--ui-text-quaternary)', children: frameNote })
-                    : null,
-                  snapError
-                    ? jsx('div', { className: 'text-xs text-(--ui-danger)', children: snapError })
-                    : null,
-                  jsx(DialogFooter, {
-                    children: jsxs('div', {
-                      className: 'flex items-center gap-2',
-                      children: [
-                        jsx(Button, { variant: 'ghost', onClick: stopSnap, children: 'Cancel' }),
-                        snapStill
-                          ? jsx(Button, {
-                              variant: 'ghost',
-                              disabled: snapBusy,
-                              onClick: () => snap.source && openSnap(snap.source),
-                              children: 'Retake'
-                            })
-                          : null,
-                        jsx(Button, {
-                          disabled: snapBusy,
-                          onClick: doSnap,
-                          children:
-                            snapSel && snapSel.w >= 0.005 && snapSel.h >= 0.005
-                              ? 'Snap selection'
-                              : 'Snap whole frame'
-                        })
-                      ]
-                    })
-                  })
-                ]
-              })
-            })
-          })
-        : null
     ]
   })
 }
@@ -1344,6 +1455,7 @@ const CHIP_CSS = `
 .hermes-pv-head-title{font-size:0.9375rem;font-weight:600;letter-spacing:.02em;line-height:1.15;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:var(--ui-text-primary);background:linear-gradient(92deg,var(--ui-text-primary) 38%,var(--ui-accent) 120%);-webkit-background-clip:text;background-clip:text;-webkit-text-fill-color:transparent}
 .hermes-pv-tab-title{display:inline-flex;align-items:baseline;gap:.28em;font-weight:600;letter-spacing:.012em;white-space:nowrap}
 .hermes-pv-tab-accent{font-weight:700;color:var(--ui-accent)}
+.hermes-pv-snap-tools{display:inline-flex;align-items:center;gap:inherit}
 `
 
 function VisionChip({ ctx, showPane, hidePane }) {
@@ -1519,6 +1631,18 @@ export default {
       area: 'statusBar.right',
       order: 20,
       render: () => jsx(VisionChip, { ctx, showPane, hidePane })
+    })
+
+    // The snapshot tools live in the composer's leading lane — the row that starts with the
+    // app's "+" button — so they are always visible in every mode, not only when the pane's
+    // Blink rate is "manual". (The host gives the composer its two-row card while any plugin
+    // control is in this lane.) One contribution holds both buttons and their overlay; the
+    // wrapper's CSS gap inherits the lane's own gap, so the pair is evenly spaced after "+".
+    ctx.register({
+      id: 'snap',
+      area: 'composer.leading',
+      order: 10,
+      render: () => jsx(SnapshotTools, { ctx })
     })
   }
 }

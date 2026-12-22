@@ -182,3 +182,43 @@ def test_the_chip_owns_the_sidebar_toggle_on_a_host_without_dismiss_pane() -> No
     assert "ctx.storage.get(PANE_HIDDEN_KEY, false) === true" in pane
     assert "const off = ctx.register(paneContribution(ctx))" in pane
     assert "render: () => jsx(VisionChip, { ctx, showPane, hidePane })" in pane
+
+
+def test_the_snapshot_tools_live_in_the_composer_beside_the_plus_button() -> None:
+    """The manual snapshot pair moved out of the pane's Blink-rate row — where it only appeared
+    when that pick was "manual" — into composer.leading, the lane that starts with the app's "+"
+    button. It is always mounted, styled like "+", and its overlay is owned by the instance that
+    opened it so a workspace with several composers cannot stack duplicate dialogs.
+    """
+    pane = PANE.read_text(encoding="utf-8")
+
+    assert "area: 'composer.leading'" in pane
+    assert "id: 'snap'," in pane
+    assert "render: () => jsx(SnapshotTools, { ctx })" in pane
+    # No trace of the old manual-only gate left in the pane.
+    assert "manualMode" not in pane
+    # Buttons wear the composer's ghost-icon chrome, and the leading-row -0.125rem nudge is
+    # neutralised so the lane's own flex gap spaces them evenly after "+" (the wrapper
+    # inherits that gap).
+    assert "cn(GHOST_ICON_BTN, 'hermes-pv-snap-button')" in pane
+    assert "style: { marginInlineStart: 0 }" in pane
+    assert ".hermes-pv-snap-tools{display:inline-flex;align-items:center;gap:inherit}" in pane
+    # One overlay session, owned by the SnapshotTools instance that opened it; the pane reads
+    # it for the gate and the tools beat/clear the gate only when the pane is not live.
+    assert "const SNAP_SESSION = atom(null)" in pane
+    assert "const ownsSnap = Boolean(snap && snap.host === hostId)" in pane
+    assert "host: hostId" in pane
+    assert "const snap = useValue(SNAP_SESSION)" in pane
+    assert "PANE_LIVE.set(true)" in pane
+    assert "if (!PANE_LIVE.get()) pushSelection('')" in pane
+
+
+def test_snapshot_sources_are_fetched_on_demand() -> None:
+    """The tools are mounted on every composer, so camera enumeration must not run at app boot:
+    the source query is disabled until a menu open refetches it (the same query key the pane's
+    picker reads), and a menu with no payload yet says it is asking, not 'nothing was found'."""
+    pane = PANE.read_text(encoding="utf-8")
+
+    assert "queryKey: [ID, 'sources', false]," in pane
+    assert "enabled: false,\n    refetchInterval: false" in pane
+    assert "'asking the backend…'" in pane
