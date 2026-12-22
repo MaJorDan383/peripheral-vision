@@ -143,3 +143,42 @@ def test_the_gate_is_published_from_the_running_watch_not_only_from_pane_state()
     assert "    running,\n    watchedId\n  )" in pane
     # Closing the pane must still close the gate, TTL aside.
     assert "pushSelection('') // pane unmounted" in pane
+
+
+def test_the_sidebar_pane_is_hide_only_chrome_with_a_fancy_title() -> None:
+    """The sidebar tab's management and its look.
+
+    Hide-only is what replaces a ✕ for standing sidebar tabs: closing the only pane of a
+    single-pane plugin disables the whole plugin, so the app's own Hide row / auto ⌘K
+    "Toggle strip tab" command take that role (and persist it). The tab carries the eye glyph
+    and a two-tone title; the pane body leads with an accent eye badge and gradient title.
+    """
+    pane = PANE.read_text(encoding="utf-8")
+
+    assert "hideOnly: true" in pane
+    assert "tabLead: () => jsx(Codicon, { name: 'eye' })" in pane
+    assert "tabTitle: () => jsx(PaneTabTitle, {})" in pane
+    assert "tabTitleText: () => 'Peripheral Vision'" in pane
+    # The header's own classes live on the plugin stylesheet (Tailwind never compiles this file).
+    assert ".hermes-pv-head{" in pane and ".hermes-pv-head-badge{" in pane and ".hermes-pv-head-title{" in pane
+    # The source button is a pill (the app Button otherwise carries a 2.5px radius).
+    assert "className: 'rounded-full px-3.5'" in pane
+
+
+def test_the_chip_owns_the_sidebar_toggle_on_a_host_without_dismiss_pane() -> None:
+    """This desktop's host exposes paneVisibility/revealPane/undismissPane — no dismissPane.
+
+    The chip therefore hides by unmounting the plugin's own pane contribution (ctx.register
+    returns that disposer) and remembers the choice in plugin storage; opening re-registers
+    before asking the host to reveal. A host that DOES have dismissPane keeps using it.
+    """
+    pane = PANE.read_text(encoding="utf-8")
+
+    assert "const PANE_MOUNTED = atom(false)" in pane
+    assert "const PANE_HIDDEN_KEY = 'paneHidden'" in pane
+    assert "const open = Boolean(visible && mounted)" in pane
+    assert "if (typeof host.dismissPane === 'function')" in pane
+    assert "ctx.storage.set(PANE_HIDDEN_KEY, true)" in pane
+    assert "ctx.storage.get(PANE_HIDDEN_KEY, false) === true" in pane
+    assert "const off = ctx.register(paneContribution(ctx))" in pane
+    assert "render: () => jsx(VisionChip, { ctx, showPane, hidePane })" in pane

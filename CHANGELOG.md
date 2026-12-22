@@ -3,6 +3,33 @@
 All notable changes to this plugin. Nothing before the first public release was published, so
 `1.0.0` covers the whole plugin as shipped.
 
+## [1.7.0] - 2026-12-21
+
+### Changed
+- **The sidebar pane is hide-only chrome, and the status-bar chip is a real sidebar toggle.** The
+  pane was a plain tab whose ✕ closed the only pane this plugin contributes — and closing a
+  single-pane plugin's only pane calls `setPluginEnabled(false)`, which disables the whole plugin
+  (the status-bar chip included) and sends the user to Settings → Plugins to get it back. It now
+  registers `hideOnly: true`, the standing-chrome mode the app's own Sessions and Bots tabs use:
+  no ✕, a Hide/Show row in the zone menu, and an auto-registered ⌘K "Toggle strip tab Peripheral
+  Vision" command, with the hidden state persisted across launches. The chip toggles the pane
+  from the status bar: opening re-registers the pane contribution when it was unmounted and asks
+  the host to reveal it (one `revealPane` call un-dismisses, re-adopts, un-hides, un-collapses
+  and fronts the tab); hiding uses `host.dismissPane` where the desktop exposes it and otherwise
+  unmounts the plugin's own pane contribution through the disposer `ctx.register()` returns —
+  this desktop's SDK offers `paneVisibility` / `undismissPane` / `revealPane` only — with the
+  choice remembered in `ctx.storage`, so a chip-hidden pane stays closed across reloads. The
+  pane also declares `minWidth: 260px`, `collapsible: true` for narrow windows, and a 300px
+  width.
+- **A fancier identity at the top of the pane and in the sidebar tab.** The tab carries the eye
+  glyph (`tabLead`) and a two-tone label (`tabTitle`), with its plain `tabTitleText` kept for the
+  accessible name and the zone-menu hide row; the pane body opens on an accent-tinted eye badge
+  that lights up while the watch runs, beside a gradient "Peripheral Vision" title. Both are
+  plain CSS on the theme variables in the plugin's own stylesheet (Tailwind never compiles this
+  file).
+- **The source button is a pill.** `Choose source…` / `Change source…` is `rounded-full` instead
+  of the app button's 2.5px radius.
+
 ## [1.6.1] - 2026-11-28
 
 ### Fixed

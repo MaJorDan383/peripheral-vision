@@ -7,6 +7,13 @@
  * the picker always prompts and nothing is captured until the user picks a source
  * and confirms (no default, no auto-pick).
  *
+ * The pane is hide-only sidebar chrome (`hideOnly: true`): its tab has no ✕ (closing the only
+ * pane of a single-pane plugin disables the whole plugin), so the app's own Hide row / "Toggle
+ * strip tab" palette command hide it instead, and the status-bar chip toggles it — opening
+ * re-registers the pane contribution when it was unmounted and asks the host to reveal it;
+ * hiding uses host.dismissPane where the desktop has one and otherwise unmounts the
+ * contribution, persisted in ctx.storage.
+ *
  * A second picker ("Rides your turns") chooses WHEN fresh readings are shared: picking
  * one POSTs to the backend, which persists it where the agent half reads it on the next
  * turn — no restart. That pick outranks PV_VISION_INJECT_MODE, which outranks the
@@ -65,6 +72,16 @@ const PANE_ID = `${ID}:pane`
 // On-screen visibility of that pane (`host.paneVisibility` is memoized per id, so this
 // is resolved once and subscribed to normally — atom(false) for desktops without it).
 const PANE_VISIBLE = typeof host.paneVisibility === 'function' ? host.paneVisibility(PANE_ID) : atom(false)
+// Whether the pane contribution is mounted right now. The chip hides the pane by taking the
+// contribution out of the host's pane area — ctx.register() returns that disposer, and on this
+// desktop build it is the only "hide" a plugin is given (the host exposes paneVisibility,
+// undismissPane and revealPane; there is no dismissPane). Visibility alone cannot answer "is
+// the pane closed?" then: an unregistered pane is still in the persisted layout tree, so the
+// host's own visibility atom can stay true for it. Both must hold for the pane to be on screen.
+const PANE_MOUNTED = atom(false)
+// Where a chip-hidden pane is remembered across reloads (ctx.storage is the plugin-scoped
+// localStorage — the same persistence the app's own hidden strip tabs have).
+const PANE_HIDDEN_KEY = 'paneHidden'
 
 const INTERVALS = [
   { value: '1000', label: 'every 1s' },
@@ -236,6 +253,19 @@ function SourceSection({ title, sources, chosen, onSelect, ctx, empty, foot }) {
         ? jsx('div', { className: 'flex items-center gap-2 text-xs text-(--ui-text-quaternary)', children: empty })
         : null,
       foot || null
+    ]
+  })
+}
+
+// The sidebar tab's visible label (the host calls tabTitle() for it; tabTitleText() is the
+// accessible name and the zone-menu hide row). Two-tone: the second word carries the accent,
+// so the tab reads as the plugin at a glance without shouting.
+function PaneTabTitle() {
+  return jsxs('span', {
+    className: 'hermes-pv-tab-title',
+    children: [
+      jsx('span', { children: 'Peripheral' }),
+      jsx('span', { className: 'hermes-pv-tab-accent', children: 'Vision' })
     ]
   })
 }
@@ -787,9 +817,19 @@ function PeripheralVisionPane({ ctx }) {
   return jsxs('div', {
     className: 'flex h-full flex-col gap-2 p-3 text-sm',
     children: [
-      jsx('div', {
-        className: 'font-medium',
-        children: 'Peripheral Vision'
+      // The plugin's identity at the top of the pane: an accent eye badge that lights up
+      // while the watch runs, beside a gradient title. Both live on the plugin stylesheet
+      // (own classes — Tailwind never compiled this file), on theme variables only.
+      jsxs('div', {
+        className: `hermes-pv-head${running ? ' is-live' : ''}`,
+        children: [
+          jsx('span', {
+            className: 'hermes-pv-head-badge',
+            'aria-hidden': true,
+            children: jsx(Codicon, { name: 'eye' })
+          }),
+          jsx('span', { className: 'hermes-pv-head-title', children: 'Peripheral Vision' })
+        ]
       }),
 
       jsxs('div', {
@@ -800,6 +840,7 @@ function PeripheralVisionPane({ ctx }) {
             variant: running ? 'secondary' : 'default',
             disabled: busy,
             onClick: openPicker,
+            className: 'rounded-full px-3.5',
             children: running ? 'Change source…' : 'Choose source…'
           }),
           running
@@ -1296,9 +1337,16 @@ const CHIP_CSS = `
 .hermes-pv-chip-icon{display:flex;align-items:center;justify-content:center;width:12px;height:12px;flex-shrink:0;overflow:hidden}
 .hermes-pv-chip-icon svg{width:12px;height:12px}
 .hermes-pv-chip-label{white-space:nowrap;font-variant-numeric:tabular-nums}
+.hermes-pv-head{display:flex;align-items:center;gap:9px;min-width:0}
+.hermes-pv-head-badge{display:flex;align-items:center;justify-content:center;width:26px;height:26px;flex:0 0 auto;border-radius:9px;color:var(--ui-accent);background:linear-gradient(145deg,color-mix(in srgb,var(--ui-accent) 24%,transparent),color-mix(in srgb,var(--ui-accent) 6%,transparent));box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--ui-accent) 30%,transparent);transition:box-shadow .18s ease,background .18s ease}
+.hermes-pv-head-badge .codicon{font-size:15px;line-height:1}
+.hermes-pv-head.is-live .hermes-pv-head-badge{background:linear-gradient(145deg,color-mix(in srgb,var(--ui-accent) 38%,transparent),color-mix(in srgb,var(--ui-accent) 10%,transparent));box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--ui-accent) 48%,transparent),0 0 16px -5px var(--ui-accent)}
+.hermes-pv-head-title{font-size:0.9375rem;font-weight:600;letter-spacing:.02em;line-height:1.15;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:var(--ui-text-primary);background:linear-gradient(92deg,var(--ui-text-primary) 38%,var(--ui-accent) 120%);-webkit-background-clip:text;background-clip:text;-webkit-text-fill-color:transparent}
+.hermes-pv-tab-title{display:inline-flex;align-items:baseline;gap:.28em;font-weight:600;letter-spacing:.012em;white-space:nowrap}
+.hermes-pv-tab-accent{font-weight:700;color:var(--ui-accent)}
 `
 
-function VisionChip({ ctx }) {
+function VisionChip({ ctx, showPane, hidePane }) {
   // The SAME query key the pane uses, so React Query serves both from one poll.
   const status = useQuery({
     queryKey: [ID, 'status'],
@@ -1307,7 +1355,13 @@ function VisionChip({ ctx }) {
   })
   const data = status.data || {}
   const running = Boolean(data.running)
-  const open = useValue(PANE_VISIBLE)
+  // On screen = mounted AND visible. host.paneVisibility answers "in the tree, not hidden,
+  // not dismissed, zone un-minimised and this tab is active"; it can stay true for a pane
+  // the chip unregistered (the layout tree keeps the pane id), so the plugin's own mounted
+  // flag is the other half. Both must hold for the pane to be on screen.
+  const visible = useValue(PANE_VISIBLE)
+  const mounted = useValue(PANE_MOUNTED)
+  const open = Boolean(visible && mounted)
   const source = data.source_label || 'a source'
   // "waiting" and "source gone" have to be distinguishable from "off" at a glance:
   // a watch that is up but describing nothing must not look like a healthy one.
@@ -1323,14 +1377,13 @@ function VisionChip({ ctx }) {
     : data.waiting
       ? data.waiting
       : `watching ${source}`
-  // The pane frame's own Close is NOT the pair for revealPane: for a plugin that
-  // contributes a single pane it calls closeTreePane -> setPluginEnabled(false),
-  // which unregisters the whole plugin and takes this chip down with it (the app
-  // toasts "Plugin "peripheral-vision" disabled" and sends the user to
-  // Capabilities → Plugins). So the chip asks for the dismiss half explicitly,
-  // feature-detected: without it the click stays "bring the pane forward" and
-  // nothing regresses on a desktop that predates it.
-  const canHide = typeof host.dismissPane === 'function'
+  // Click toggles the sidebar pane. Hiding is feature-detected: a desktop that exposes
+  // host.dismissPane uses it; this one (paneVisibility / undismissPane / revealPane only)
+  // hides by unmounting the plugin's own pane contribution (hidePane). Opening re-registers
+  // the pane if it was unmounted and asks the host to reveal it — revealPane un-dismisses,
+  // re-adopts after a layout swap, clears a hide-only hide, un-collapses the column and
+  // fronts the tab, so one call covers every way the pane can be away.
+  const canHide = typeof hidePane === 'function' || typeof host.dismissPane === 'function'
   const verb = open ? (canHide ? 'hide the pane' : 'bring the pane forward') : 'open the pane'
   const title = running
     ? `Peripheral Vision — ${detail}, ${data.count || 0} described, ${data.skipped || 0} unchanged. Click to ${verb}.`
@@ -1346,22 +1399,20 @@ function VisionChip({ ctx }) {
       'data-pv-state': running ? (data.source_missing || data.waiting ? 'waiting' : 'live') : 'off',
       onClick: () => {
         haptic('tap')
-        // The toggle: dismiss when it is on screen, reveal when it is away.
-        // dismissTreePane hides a contributed pane and REMEMBERS the dismissal
-        // while the plugin stays loaded, so the chip survives to reopen it;
-        // revealTreePane (revealPane) un-dismisses, adopts one a layout swap
-        // dropped, un-hides it and un-collapses its zone — one call covers every
-        // way it can be away.
-        if (open && canHide) {
-          host.dismissPane(PANE_ID)
-
+        if (!open) {
+          if (typeof showPane === 'function') showPane()
           return
         }
-        if (typeof host.revealPane === 'function') {
-          host.revealPane(PANE_ID)
-        } else {
-          host.notify({ kind: 'info', message: 'Peripheral Vision — open the pane from the layout menu' })
+        if (typeof hidePane === 'function') {
+          hidePane()
+          return
         }
+        if (typeof host.dismissPane === 'function') {
+          host.dismissPane(PANE_ID)
+          return
+        }
+        // Older hosts with neither verb: reveal can at best front the open pane.
+        if (typeof host.revealPane === 'function') host.revealPane(PANE_ID)
       },
       children: [
         jsx('span', { className: 'hermes-pv-chip-icon', children: jsx(running ? icons.Eye : icons.EyeOff, {}) }),
@@ -1369,6 +1420,32 @@ function VisionChip({ ctx }) {
       ]
     })
   })
+}
+
+// The pane contribution. Hide-only chrome (`hideOnly: true`): the tab has no ✕ — closing a
+// single-pane plugin's only pane calls setPluginEnabled(false) and takes the whole plugin
+// (chip included) down with it. Hide-only is the host's own answer to that (the Sessions and
+// Bots tabs use it): a Hide/Show row in the zone menu and an auto-registered ⌘K "Toggle strip
+// tab" command replace Close, and the hidden state persists across launches. The tab also
+// carries the eye glyph and the two-tone title; `tabTitle` is the visible label and
+// `tabTitleText` the accessible name / menu-row title.
+function paneContribution(ctx) {
+  return {
+    id: 'pane',
+    area: 'panes',
+    title: 'Peripheral Vision',
+    data: {
+      placement: 'right',
+      width: '300px',
+      minWidth: '260px',
+      collapsible: true,
+      hideOnly: true,
+      tabLead: () => jsx(Codicon, { name: 'eye' }),
+      tabTitle: () => jsx(PaneTabTitle, {}),
+      tabTitleText: () => 'Peripheral Vision'
+    },
+    render: () => jsx(PeripheralVisionPane, { ctx })
+  }
 }
 
 export default {
@@ -1383,18 +1460,65 @@ export default {
     style.textContent = CHIP_CSS
     document.head.append(style)
     ctx.onDispose(() => style.remove())
-    ctx.register({
-      id: 'pane',
-      area: 'panes',
-      title: 'Peripheral Vision',
-      data: { placement: 'right', width: '270px' },
-      render: () => jsx(PeripheralVisionPane, { ctx })
-    })
+
+    // ── the sidebar pane: mounted through a disposer the chip can call ──────────────────
+    // ctx.register() hands back a disposer that takes the contribution out of the host's
+    // pane area. On a desktop without host.dismissPane that is the one hide a plugin has,
+    // so the chip's hide is an unmount and its open re-registers before revealing. A pane
+    // hidden with the chip is remembered in ctx.storage, the way the app's own hidden strip
+    // tabs survive a reload. The host's own Hide row / "Toggle strip tab" command do the
+    // same for a hide the user makes in the tab menu — revealPane clears both records.
+    let paneOff = null
+    const mountPane = () => {
+      if (paneOff) return
+      const off = ctx.register(paneContribution(ctx))
+      paneOff = typeof off === 'function' ? off : null
+      PANE_MOUNTED.set(true)
+    }
+    const unmountPane = () => {
+      const off = paneOff
+      paneOff = null
+      PANE_MOUNTED.set(false)
+      if (!off) return
+      try {
+        off()
+      } catch {
+        /* the host already took the contribution down */
+      }
+    }
+    const showPane = () => {
+      ctx.storage.set(PANE_HIDDEN_KEY, false)
+      mountPane()
+      if (typeof host.revealPane === 'function') {
+        host.revealPane(PANE_ID)
+      } else {
+        host.notify({ kind: 'info', message: 'Peripheral Vision — open the pane from the layout menu' })
+      }
+    }
+    const hidePane = () => {
+      // A host with a real dismiss verb remembers the close itself; one without gets the
+      // plugin's own mount seam, persisted in its plugin storage.
+      if (typeof host.dismissPane === 'function') {
+        host.dismissPane(PANE_ID)
+        return
+      }
+      unmountPane()
+      ctx.storage.set(PANE_HIDDEN_KEY, true)
+    }
+
+    if (ctx.storage.get(PANE_HIDDEN_KEY, false) === true) {
+      // Hidden with the chip last time — stay closed until the chip opens it again. The
+      // pane id is still in the persisted layout tree, so re-registering restores its slot.
+      PANE_MOUNTED.set(false)
+    } else {
+      mountPane()
+    }
+
     ctx.register({
       id: 'chip',
       area: 'statusBar.right',
       order: 20,
-      render: () => jsx(VisionChip, { ctx })
+      render: () => jsx(VisionChip, { ctx, showPane, hidePane })
     })
   }
 }
