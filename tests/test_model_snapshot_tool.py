@@ -333,6 +333,11 @@ class _FakeCapture:
     def camera_cache(self):
         return {"devices": list(self.cameras)}
 
+    def camera_is_quiet(self, index: int) -> bool:
+        return bool(
+            next((c for c in self.cameras if int(c.get("index", -1)) == int(index)), {}).get("quiet")
+        )
+
 
 def _sources_fixture() -> _FakeCapture:
     return _FakeCapture(
@@ -549,3 +554,43 @@ def test_the_model_sourced_mention_only_opens_the_on_mention_gate(state: Path) -
     assert first and DESC in first
     again = cv.build_context(mode="on_change", session_id="s1", user_message="carry on")
     assert again is None, "an unchanged reading is not re-sent because of a model mention"
+
+
+def test_a_virtual_camera_source_id_is_refused_for_the_model(state: Path, monkeypatch) -> None:
+    """The picker hides virtual/quiet cameras because opening one pops stream windows / wakes
+    devices; a guessed camera-N id must not open one through the model tool."""
+    _hand_over(state)
+    fake = _sources_fixture()  # camera-1 is quiet/virtual, camera-0 is the real webcam
+    monkeypatch.setattr(cv, "_capture_module", lambda: fake)
+    recorder: list[dict] = []
+    monkeypatch.setattr(cv, "_model_snapshot_capture", lambda source: recorder.append(source) or (_image(), ""))
+
+    payload = _error_of(cv.snapshot_tool({"source_id": "camera-1"}))
+    assert payload.get("virtual_camera") is True
+    assert "virtual camera" in payload["error"]
+    assert recorder == [], "a virtual camera must never be opened for the model"
+
+    ok = cv.snapshot_tool({"source_id": "camera-0"}, session_id="s1")
+    assert isinstance(ok, dict) and recorder and recorder[0]["id"] == "camera-0"
+
+
+def test_a_watched_virtual_camera_can_still_be_snapshotted_by_the_model(state: Path, monkeypatch) -> None:
+    """The refusal is only for sourcing a virtual camera the user is NOT watching — when the
+    user picked it in the pane, the model may snapshot the watched source as before."""
+    _hand_over(state)
+    _write_status(
+        state,
+        _status(
+            monitor={
+                "id": "camera-1", "kind": "camera", "index": 1,
+                "label": "Virtual Cam", "width": 1280, "height": 720,
+            }
+        ),
+    )
+    fake = _sources_fixture()
+    monkeypatch.setattr(cv, "_capture_module", lambda: fake)
+    recorder: list[dict] = []
+    monkeypatch.setattr(cv, "_model_snapshot_capture", lambda source: recorder.append(source) or (_image(), ""))
+    shot = cv.snapshot_tool({"source_id": "camera-1"}, session_id="s1")
+    assert isinstance(shot, dict)
+    assert shot["meta"]["watched"] is True and recorder and recorder[0]["id"] == "camera-1"

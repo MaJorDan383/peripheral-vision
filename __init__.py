@@ -616,6 +616,20 @@ def _tool_source_from_id(source_id: str) -> Optional[dict[str, Any]]:
     return None
 
 
+def _tool_camera_quiet(target: dict[str, Any]) -> bool:
+    """True when the camera target is a quiet/virtual device (the picker hides these until
+    'Show virtual cameras'): opening one can pop a stream window or wake a phone, so the model
+    tool must not do so by guessing a camera-N id."""
+    capture = _capture_module()
+    quiet_fn = getattr(capture, "camera_is_quiet", None)
+    if quiet_fn is None:
+        return False
+    try:
+        return bool(quiet_fn(int(target.get("index") or 0)))
+    except Exception:
+        return False
+
+
 def _snapshot_list_result() -> str:
     """action='list' reply: the capturable sources as slim JSON, the watched one marked.
 
@@ -656,8 +670,9 @@ def _snapshot_list_result() -> str:
             if watched_id and str(row["id"]) == watched_id:
                 rec["watched"] = True
             rows.append(rec)
-    cameras = [c for c in (sources.get("cameras") or []) if isinstance(c, dict) and not c.get("quiet")]
-    hidden = len(sources.get("cameras") or []) - len(cameras)
+    all_cameras = [c for c in (sources.get("cameras") or []) if isinstance(c, dict)]
+    cameras = [c for c in all_cameras if not c.get("quiet")]
+    hidden = len(all_cameras) - len(cameras)
     for cam in cameras:
         if not cam.get("id"):
             continue
@@ -764,6 +779,15 @@ def snapshot_tool(args: Any = None, session_id: str = "", **_: Any) -> Any:
                 "watched camera (omit source_id) or stop the watch first.",
                 camera_busy=True,
             )
+    if kind == "camera" and source_id and not watched_target and _tool_camera_quiet(target):
+        # Same rule as the picker: virtual/quiet cameras are not offered unless the user asked
+        # for them; a guessed camera-N id must not pop a stream window / wake a device.
+        return _tool_error(
+            f"camera {target.get('index')} is a virtual camera and is not offered to the model "
+            "(opening one can wake a phone or pop a stream window). Ask the user to snapshot it "
+            "from the picker with 'Show virtual cameras' ticked instead.",
+            virtual_camera=True,
+        )
     minimized = bool(target.get("minimized")) if kind == "window" else False
     try:
         img, waiting = _model_snapshot_capture(target)

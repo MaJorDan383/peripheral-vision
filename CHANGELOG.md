@@ -3,6 +3,31 @@
 All notable changes to this plugin. Nothing before the first public release was published, so
 `1.0.0` covers the whole plugin as shipped.
 
+## [2.4.2] - 2026-12-22
+
+### Fixed
+- **The model tool no longer opens virtual/quiet cameras through a guessed `camera-N`
+  `source_id`.** The picker hides quiet cameras (opening Phone Link's virtual camera pops its
+  stream window; waking a headset/phone is a side effect nobody asked for), but
+  `source_id: "camera-1"…"N"` resolved by index arithmetic without the quiet check and would
+  have opened one. An explicit camera target that is not the watched source now gets a
+  `virtual_camera: true` refusal ("ask the user to snapshot it from the picker with 'Show
+  virtual cameras' ticked"); a virtual camera the user deliberately picked to watch stays
+  snapshottable as the watched source; `action='list'` continues to hide quiet cameras.
+
+### Hardened (build audit)
+- `capture_windows._restored_window_ready`: the settle loop now respects the timeout deadline
+  instead of a fixed 12 iterations — the whole restore wait is bounded (~2.5 s).
+- `capture_windows._camera_devices`: an enumeration exception is caught defensively (returns an
+  empty enumeration instead of escaping while holding the lock).
+- `dashboard/plugin_api.py`: the capture-backend reload at mount only reloads modules whose
+  `__file__` lives in this plugin's `dashboard/` directory (never a same-named module elsewhere
+  on `sys.path`).
+- `__init__._snapshot_list_result`: `cameras_hidden` counts only dict camera rows (no miscount
+  if a malformed row appears).
+- Tests: +2 in `tests/test_model_snapshot_tool.py` (virtual camera refused for an explicit
+  source_id and never opened; a watched virtual camera can still be snapshotted).
+
 ## [2.4.1] - 2026-12-22
 
 ### Fixed

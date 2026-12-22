@@ -619,7 +619,10 @@ def _camera_devices() -> list[dict[str, str]]:
         now = time.time()
         if _CAMERA_DEVICES == [] and (now - _CAMERA_DEVICES_AT) < _CAMERA_ENUM_EMPTY_TTL_S:
             return _CAMERA_DEVICES
-        devices = _enumerate_camera_devices()
+        try:
+            devices = _enumerate_camera_devices()
+        except Exception:
+            devices = []
         _CAMERA_DEVICES = devices
         _CAMERA_NAMES = [device["name"] for device in devices]
         _CAMERA_DEVICES_AT = time.time()
@@ -1722,7 +1725,7 @@ def _restored_window_ready(hwnd: int, timeout: float = 2.5) -> bool:
             return False
         time.sleep(0.10)
         previous = None
-        for _ in range(12):
+        while time.time() < deadline:
             current = _window_rect(hwnd)
             if current and current == previous:
                 return True

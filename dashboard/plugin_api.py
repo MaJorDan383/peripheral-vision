@@ -83,11 +83,17 @@ try:  # pragma: no cover - a reload nicety at mount; never fail a mount over it
 
     for _backend_name in ("capture_windows", "capture_linux", "capture_macos"):
         _backend_mod = sys.modules.get(_backend_name)
-        if _backend_mod is not None:
-            try:
-                importlib.reload(_backend_mod)
-            except Exception:
-                pass
+        if _backend_mod is None:
+            continue
+        # Only ever reload this plugin's own capture backend, never a same-named module from
+        # somewhere else on sys.path.
+        _mod_file = getattr(_backend_mod, "__file__", "") or ""
+        if not _mod_file or Path(_mod_file).resolve().parent != Path(__file__).resolve().parent:
+            continue
+        try:
+            importlib.reload(_backend_mod)
+        except Exception:
+            pass
 except Exception:
     pass
 
