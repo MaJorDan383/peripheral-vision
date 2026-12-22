@@ -818,14 +818,18 @@ function SnapshotTools({ ctx }) {
         onPick: openSnap
       }),
       // Capture control — who may capture: User (the default — only your buttons) or Model
-      // (the snapshot tool is handed to the model). A two-segment capsule: the lit side is
-      // who holds the ability, with the icons that say who (account / copilot).
+      // (the snapshot tool is handed to the model). ONE obround capsule holds the stacked
+      // "Capture / Control" label and, to its right, the User / Model selector with the
+      // icons that say who (account / copilot). The options are plain <button> elements, not
+      // the app's Button: the composer lane paints EVERY <button> inside it with
+      // high-specificity color/margin/radius rules, so a bare button plus our own important
+      // rules is what keeps the capsule's geometry ours.
       jsxs('span', {
-        className: 'hermes-pv-capture',
-        // Same neutralisation as the snapshot buttons: the lane's own gap spaces them.
-        style: { marginInlineStart: 0 },
+        className: 'hermes-pv-capture-switch',
+        role: 'group',
+        'aria-label': 'capture control — who may capture: user or model',
         children: [
-          // Stacked "Capture" over "Control" in its own small rounded badge.
+          // Stacked "Capture" over "Control", inside the same capsule as the selector.
           jsxs('span', {
             className: 'hermes-pv-capture-label',
             children: [
@@ -833,59 +837,47 @@ function SnapshotTools({ ctx }) {
               jsx('span', { children: 'Control' })
             ]
           }),
-          jsxs('span', {
-            className: 'hermes-pv-capture-switch',
-            role: 'group',
-            'aria-label': 'capture control — who may capture: user or model',
-            children: [
-              jsx(
-                Tip,
-                {
-                  label: modelSnapshotsOn
-                    ? 'Capture control: User — only your buttons can take snapshots (click to take the ability back from the model).'
-                    : 'Capture control: User — only your buttons can take snapshots; the model is refused.',
-                  children: jsx(Button, {
-                    type: 'button',
-                    variant: 'ghost',
-                    size: 'xs',
-                    'aria-pressed': !modelSnapshotsOn,
-                    'aria-label': 'capture control: user',
-                    className: `hermes-pv-capture-opt${modelSnapshotsOn ? '' : ' is-on'}`,
-                    style: { marginInlineStart: 0 },
-                    onClick: () => changeHandoff(false),
-                    children: [
-                      jsx(Codicon, { name: 'account', size: '0.8125rem' }),
-                      jsx('span', { children: 'User' })
-                    ]
-                  })
-                },
-                'pv-capture-user'
-              ),
-              jsx(
-                Tip,
-                {
-                  label: modelSnapshotsOn
-                    ? 'Capture control: Model — the model holds the snapshot tool and may snapshot the watched source itself.'
-                    : 'Capture control: Model — hand the snapshot tool to the model: it may snapshot the watched source on its own.',
-                  children: jsx(Button, {
-                    type: 'button',
-                    variant: 'ghost',
-                    size: 'xs',
-                    'aria-pressed': modelSnapshotsOn,
-                    'aria-label': 'capture control: model',
-                    className: `hermes-pv-capture-opt${modelSnapshotsOn ? ' is-on' : ''}`,
-                    style: { marginInlineStart: 0 },
-                    onClick: () => changeHandoff(true),
-                    children: [
-                      jsx(Codicon, { name: 'copilot', size: '0.8125rem' }),
-                      jsx('span', { children: 'Model' })
-                    ]
-                  })
-                },
-                'pv-capture-model'
-              )
-            ]
-          })
+          jsx('span', { className: 'hermes-pv-capture-divider', 'aria-hidden': true }),
+          jsx(
+            Tip,
+            {
+              label: modelSnapshotsOn
+                ? 'Capture control: User — only your buttons can take snapshots (click to take the ability back from the model).'
+                : 'Capture control: User — only your buttons can take snapshots; the model is refused.',
+              children: jsx('button', {
+                type: 'button',
+                'aria-pressed': !modelSnapshotsOn,
+                'aria-label': 'capture control: user',
+                className: `hermes-pv-capture-opt is-user${modelSnapshotsOn ? '' : ' is-on'}`,
+                onClick: () => changeHandoff(false),
+                children: [
+                  jsx(Codicon, { name: 'account', size: '0.8125rem' }),
+                  jsx('span', { children: 'User' })
+                ]
+              })
+            },
+            'pv-capture-user'
+          ),
+          jsx(
+            Tip,
+            {
+              label: modelSnapshotsOn
+                ? 'Capture control: Model — the model holds the snapshot tool and may snapshot the watched source itself.'
+                : 'Capture control: Model — hand the snapshot tool to the model: it may snapshot the watched source on its own.',
+              children: jsx('button', {
+                type: 'button',
+                'aria-pressed': modelSnapshotsOn,
+                'aria-label': 'capture control: model',
+                className: `hermes-pv-capture-opt is-model${modelSnapshotsOn ? ' is-on' : ''}`,
+                onClick: () => changeHandoff(true),
+                children: [
+                  jsx(Codicon, { name: 'copilot', size: '0.8125rem' }),
+                  jsx('span', { children: 'Model' })
+                ]
+              })
+            },
+            'pv-capture-model'
+          )
         ]
       }),
       // The live snapshot overlay: a feed of the chosen source with a drag-to-crop
@@ -1678,18 +1670,18 @@ const CHIP_CSS = `
 .hermes-pv-tab-title{display:inline-flex;align-items:baseline;gap:.28em;font-weight:600;letter-spacing:.012em;white-space:nowrap}
 .hermes-pv-tab-accent{font-weight:700;color:var(--ui-accent)}
 .hermes-pv-snap-tools{display:inline-flex;align-items:center;gap:inherit}
-.hermes-pv-capture{display:inline-flex;align-items:center;gap:8px;white-space:nowrap}
-.hermes-pv-capture-label{display:inline-flex;flex-direction:column;align-items:center;justify-content:center;height:1.75rem;padding:0 7px;border-radius:8px;border:1px solid var(--ui-stroke-secondary);background:color-mix(in srgb,var(--ui-text-primary) 4%,transparent);font-size:0.5625rem;font-weight:600;line-height:1.05;letter-spacing:.09em;text-transform:uppercase;color:var(--ui-text-tertiary)}
+.hermes-pv-capture-switch{display:inline-flex;align-items:center;gap:0;height:1.75rem;padding:2px;border-radius:999px;border:1px solid var(--ui-stroke-secondary);background:color-mix(in srgb,var(--ui-text-primary) 4%,transparent);white-space:nowrap}
+.hermes-pv-capture-label{display:inline-flex;flex-direction:column;align-items:center;justify-content:center;align-self:stretch;padding:0 8px 0 11px;font-size:0.5625rem;font-weight:600;line-height:1.05;letter-spacing:.09em;text-transform:uppercase;color:var(--ui-text-tertiary)}
 .hermes-pv-capture-label>span{display:block}
-.hermes-pv-capture-switch{display:inline-flex;align-items:center;gap:0;height:1.75rem;padding:2px;border-radius:999px;border:1px solid var(--ui-stroke-secondary);background:color-mix(in srgb,var(--ui-text-primary) 4%,transparent)}
-.hermes-pv-capture-opt{display:inline-flex;align-items:center;justify-content:center;gap:4px;height:100%;padding:0 9px;border:0;border-radius:0;background:transparent;font-size:0.6875rem;font-weight:600;letter-spacing:.01em;line-height:1;white-space:nowrap;color:var(--ui-text-tertiary);cursor:pointer;transition:color .16s ease,background-color .16s ease,box-shadow .16s ease}
-.hermes-pv-capture-opt .codicon{font-size:0.8125rem;line-height:1}
-.hermes-pv-capture-opt:hover{color:var(--ui-text-primary);background:transparent}
-.hermes-pv-capture-opt:first-child.is-on{border-radius:999px 0 0 999px}
-.hermes-pv-capture-opt:last-child.is-on{border-radius:0 999px 999px 0}
-.hermes-pv-capture-opt.is-on{color:var(--ui-accent);background:color-mix(in srgb,var(--ui-accent) 14%,transparent);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--ui-accent) 38%,transparent),0 1px 2px rgb(0 0 0/.22)}
-.hermes-pv-capture-opt.is-on:hover{color:var(--ui-accent);background:color-mix(in srgb,var(--ui-accent) 18%,transparent)}
-.hermes-pv-capture-opt:focus-visible{outline:2px solid var(--ui-accent);outline-offset:1px}
+.hermes-pv-capture-divider{display:block;flex:0 0 1px;width:1px;height:14px;margin:0 3px 0 0;border-radius:1px;background:color-mix(in srgb,var(--ui-text-primary) 16%,transparent)}
+.hermes-pv-capture-opt{display:inline-flex;align-items:center;justify-content:center;gap:4px;height:100%!important;margin:0!important;padding:0 9px!important;border:0!important;border-radius:0!important;background:transparent!important;appearance:none;font-family:inherit;font-size:0.6875rem!important;font-weight:600;line-height:1!important;letter-spacing:.01em;white-space:nowrap;color:var(--ui-text-tertiary)!important;cursor:pointer;transition:color .16s ease,background-color .16s ease,box-shadow .16s ease}
+.hermes-pv-capture-opt .codicon{font-size:0.8125rem;line-height:1;color:currentColor}
+.hermes-pv-capture-opt:hover{color:var(--ui-text-primary)!important}
+.hermes-pv-capture-opt.is-user{border-radius:999px 0 0 999px!important}
+.hermes-pv-capture-opt.is-model{border-radius:0 999px 999px 0!important}
+.hermes-pv-capture-opt.is-on{color:var(--ui-accent)!important;background:color-mix(in srgb,var(--ui-accent) 14%,transparent)!important;box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--ui-accent) 38%,transparent),0 1px 2px rgb(0 0 0/.22)!important}
+.hermes-pv-capture-opt.is-on:hover{color:var(--ui-accent)!important;background:color-mix(in srgb,var(--ui-accent) 18%,transparent)!important}
+.hermes-pv-capture-opt:focus-visible{outline:2px solid var(--ui-accent);outline-offset:-2px}
 `
 
 function VisionChip({ ctx, showPane, hidePane }) {

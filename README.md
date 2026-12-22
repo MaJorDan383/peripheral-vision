@@ -297,11 +297,11 @@ out the restore animation and matching the capture to the window's live frame bo
 poll that lands mid-restore keeps the frozen frame instead of adopting a clipped one — no
 Retake needed.
 
-Beside the two buttons is **Capture control** — a small rounded badge stacking **Capture** over
-**Control**, then a two-segment obround switch — **User** (person icon) and **Model** (assistant
-icon). The lit segment is who may capture: its outer end is rounded to match the switch outline
-while its inner edge stays straight at the middle. **User** is the default and
-means only your buttons can take snapshots. Picking **Model** hands the snapshot tool to the
+Beside the two buttons is **Capture control** — one obround capsule holding the stacked
+**Capture** over **Control** label, a hairline divider, and the **User** (person icon) /
+**Model** (assistant icon) selector. The lit segment is who may capture: its outer end is
+rounded to match the capsule outline while its inner edge stays straight at the middle.
+**User** is the default and means only your buttons can take snapshots. Picking **Model** hands the snapshot tool to the
 model: it can call `peripheral_vision_snapshot` itself and gets a fresh frame of the watched
 source (optionally cropped with a `rect` of fractions) as a native image, plus the latest
 description as text. The call needs a running watch and Capture control on Model; a refusal

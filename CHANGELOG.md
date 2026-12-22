@@ -3,6 +3,30 @@
 All notable changes to this plugin. Nothing before the first public release was published, so
 `1.0.0` covers the whole plugin as shipped.
 
+## [2.3.0] - 2026-12-21
+
+### Changed
+- **Capture control is one obround capsule now.** The stacked **Capture / Control** label moved
+  inside the same 999 px capsule as the User / Model selector (hairline divider between label
+  and options); the label no longer has a rounded box of its own. Label padding starts 11 px in
+  so the stacked text clears the capsule's left cap. README wording updated.
+
+### Fixed
+- **The selector's rounding, colour and margins now actually apply in the live composer.**
+  Root cause read from the packaged app DOM (temporary `console.error` probe): the portal
+  composer lane paints **every** `<button>` inside it with high-specificity rules —
+  `:root[data-shell=portal] [data-redesigned-composer] [data-slot=composer-leading-actions] button{color:var(--ui-text-secondary);margin-inline-start:-.125rem}`
+  plus `margin-block:calc(...)` — and the app `Button` variant carried `rounded-[2.5px]` /
+  `text-(--ui-text-secondary)` utilities, so on the previous options the computed style was a
+  ~3 px radius, grey text and a −9 px block margin instead of the accent half-capsule (rules
+  were present and `:first-child.is-on` did match — they just lost the cascade). The options
+  are now bare `<button>` elements styled only by the plugin, with the colliding properties
+  marked `!important` (height, margin, padding, border, border-radius, background, colour,
+  box-shadow, font-size, line-height). The lit side is the half-capsule: `is-user` →
+  `999px 0 0 999px`, `is-model` → `0 999px 999px 0` — outer end concentric with the capsule
+  outline, inner edge straight at the middle. Verified live: computed radius is the capsule end
+  radii, colour is the accent, margins are 0.
+
 ## [2.2.0] - 2026-12-21
 
 ### Changed

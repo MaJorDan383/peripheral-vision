@@ -225,37 +225,45 @@ def test_snapshot_sources_are_fetched_on_demand() -> None:
 
 
 def test_the_snapshot_tools_carry_capture_control() -> None:
-    """Capture control — the User / Model capsule beside the snapshot buttons: who may capture.
-    User (the default) keeps snapshots to the user's buttons; Model hands the snapshot tool to
-    the model. A fully rounded two-segment pill with a person glyph for User and the assistant
-    glyph for Model (no padlocks), reading /status model_snapshots and POSTing the change."""
+    """Capture control — ONE obround capsule holding the stacked Capture / Control label and
+    the User / Model selector to its right: who may capture. Plain <button> options (the app's
+    composer lane paints every <button> with its own high-specificity color/margin/radius
+    rules) with important plugin rules so the capsule geometry wins: the lit side rounded at
+    its outer end to match the obround outline, straight at the middle."""
     pane = PANE.read_text(encoding="utf-8")
 
     assert "const snapshotsState = (status.data || {}).model_snapshots" in pane
     assert "ctx.rest('/model_snapshots', { method: 'POST', body: { enabled: next } })" in pane
-    assert "className: 'hermes-pv-capture-label'," in pane
+    # one capsule: label first, then divider, then the two buttons
+    assert "className: 'hermes-pv-capture-switch',\n        role: 'group'" in pane
+    assert "'aria-label': 'capture control — who may capture: user or model'" in pane
+    assert pane.index("className: 'hermes-pv-capture-label'") > pane.index("className: 'hermes-pv-capture-switch'")
+    assert "className: 'hermes-pv-capture-divider', 'aria-hidden': true" in pane
     assert "jsx('span', { children: 'Capture' })" in pane
     assert "jsx('span', { children: 'Control' })" in pane
-    assert "children: 'Capture control:'" not in pane, 'the label is a stacked badge now, no inline colon line'
-    # The badge is its own rounded box; the switch is an obround with no gap, and the lit
-    # side follows the outline at its outer end while staying straight-edged at the middle.
-    assert "border-radius:8px;border:1px solid var(--ui-stroke-secondary)" in pane
-    assert "gap:0;height:1.75rem;padding:2px;border-radius:999px" in pane
-    assert ".hermes-pv-capture-opt:first-child.is-on{border-radius:999px 0 0 999px}" in pane
-    assert ".hermes-pv-capture-opt:last-child.is-on{border-radius:0 999px 999px 0}" in pane
-    assert ".hermes-pv-capture-opt:focus-visible{outline:2px solid var(--ui-accent)" in pane
-    assert "className: 'hermes-pv-capture-switch'" in pane
-    assert "'aria-label': 'capture control — who may capture: user or model'" in pane
-    assert "hermes-pv-capture-opt${modelSnapshotsOn ? '' : ' is-on'}" in pane
-    assert "hermes-pv-capture-opt${modelSnapshotsOn ? ' is-on' : ''}" in pane
+    assert "children: 'Capture control:'" not in pane, 'the label is stacked, no inline colon line'
+    # The label has no box of its own any more: it lives inside the capsule.
+    assert ".hermes-pv-capture-label{display:inline-flex;flex-direction:column;align-items:center;justify-content:center;align-self:stretch;padding:0 8px 0 11px;" in pane
+    assert "border-radius:8px" not in pane, "no separate rounded label box"
+    # Plain <button> options (not the app's Button) with side classes for the capsule ends.
+    assert "children: jsx('button', {" in pane
+    capture_block = pane[pane.index("// Capture control"):pane.index("// The live snapshot overlay")]
+    assert "jsx(Button, {" not in capture_block, "the capture options are bare buttons now"
+    assert "className: `hermes-pv-capture-opt is-user${modelSnapshotsOn ? '' : ' is-on'}`," in pane
+    assert "className: `hermes-pv-capture-opt is-model${modelSnapshotsOn ? ' is-on' : ''}`," in pane
     assert "jsx('span', { children: 'User' })" in pane
     assert "jsx('span', { children: 'Model' })" in pane
     assert "jsx(Codicon, { name: 'account', size: '0.8125rem' })" in pane
     assert "jsx(Codicon, { name: 'copilot', size: '0.8125rem' })" in pane
     assert "name: modelSnapshotsOn ? 'unlock' : 'lock'" not in pane, "padlock glyphs are gone"
-    assert ".hermes-pv-capture-switch{display:inline-flex" in pane
-    assert "border-radius:999px" in pane
-    assert ".hermes-pv-capture-opt.is-on{" in pane
+    # Capsule outline + important overrides (the lane's button rules outrank plain rules).
+    assert ".hermes-pv-capture-switch{display:inline-flex;align-items:center;gap:0;height:1.75rem;padding:2px;border-radius:999px;border:1px solid var(--ui-stroke-secondary)" in pane
+    assert "height:100%!important;margin:0!important;padding:0 9px!important;border:0!important;border-radius:0!important;background:transparent!important;" in pane
+    assert "color:var(--ui-text-tertiary)!important" in pane
+    assert ".hermes-pv-capture-opt.is-user{border-radius:999px 0 0 999px!important}" in pane
+    assert ".hermes-pv-capture-opt.is-model{border-radius:0 999px 999px 0!important}" in pane
+    assert "color:var(--ui-accent)!important;background:color-mix(in srgb,var(--ui-accent) 14%,transparent)!important;box-shadow:" in pane
+    assert ".hermes-pv-capture-opt:focus-visible{outline:2px solid var(--ui-accent);outline-offset:-2px}" in pane
     # Clicking the already-lit side, or clicking mid-flight, does not POST again.
     assert "if (handoffPick !== null || next === modelSnapshotsOn) {" in pane
     assert "'Capture control: User — only your buttons can take snapshots" in pane
@@ -264,7 +272,6 @@ def test_the_snapshot_tools_carry_capture_control() -> None:
     assert "the model sees the screen only through its snapshot tool" in pane
     assert "only while Capture control is set to Model" in pane
     assert "or the model’s own snapshot-tool call" in pane
-
 
 
 def test_the_blink_rate_has_no_manual_option_left() -> None:
