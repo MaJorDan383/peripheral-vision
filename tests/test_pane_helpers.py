@@ -372,34 +372,47 @@ def test_the_source_button_is_a_centered_eye_shaped_oval() -> None:
         (line for line in pane.splitlines() if line.startswith(".hermes-pv-eye-btn{")), ""
     )
     assert "border-radius:50%!important" in eye_rule
-    assert "min-width:11.25rem" in eye_rule and "height:2.25rem" in eye_rule
-    assert "gap:7px" in eye_rule
+    assert "min-width:11.25rem" in eye_rule and "height:2.9rem" in eye_rule
+    assert "flex-direction:column" in eye_rule and "gap:2px" in eye_rule
     assert "align-items:center;justify-content:center" in eye_rule
-    # Markup: plain button with a centered eye drawing behind the label (no icon glyph),
-    # centered wrapper, Stop on its own row below.
+    # Markup: plain button with a stacked eye drawing (closed eye by default, ring+iris open
+    # layer) above the label row (no icon glyph), centered wrapper, Stop on its own row below.
     assert "className: 'hermes-pv-choose-row'," in pane
     assert "className: `hermes-pv-eye-btn${running ? ' is-live' : ''}`," in pane
     button_block = pane[pane.index("className: 'hermes-pv-choose-row',"):pane.index("className: 'hermes-pv-subrow',")]
     assert "Codicon" not in button_block, "no eye icon glyph in the source button"
     assert "hermes-pv-eye-btn-icon" not in pane, "the old icon span is gone"
     assert "className: 'hermes-pv-eye-art'," in button_block
+    assert "className: 'hermes-pv-eye-open'," in button_block
+    assert "className: 'hermes-pv-eye-closed'," in button_block
     assert "jsx('span', { className: 'hermes-pv-eye-ring' })" in button_block
     assert "jsx('span', { className: 'hermes-pv-eye-iris' })" in button_block
+    assert "viewBox: '0 0 46 22'," in button_block
+    assert "jsx('path', { d: 'M3 8.2C10 14.6 36 14.6 43 8.2' }, 'lid-upper')" in button_block
+    assert "jsx('path', { d: 'M3 11C10 17.4 36 17.4 43 11' }, 'lid-lower')" in button_block
+    assert "'lash-5'" in button_block
+    assert "className: 'hermes-pv-eye-btn-row'," in button_block
     assert "className: 'hermes-pv-eye-btn-label'," in button_block
     assert "className: 'hermes-pv-eye-busy'," in button_block
     assert "children: running ? 'Change source…' : 'Choose source…'" in button_block
     assert "children: 'Stop'" in pane
-    # Drawn eye: an outer circle (ring outline) and a smaller iris circle concentric at the
-    # button's center, behind the z-index-1 label.
-    assert ".hermes-pv-eye-art{position:absolute;inset:0;pointer-events:none;overflow:hidden;border-radius:inherit}" in pane
+    # Drawn eye: art is a relative 22px-high stack; closed-eye (two lids + lashes) is visible
+    # by default, the open ring+iris circle crossfades in on hover and when a source is live.
+    assert ".hermes-pv-eye-art{position:relative;display:flex;align-items:center;justify-content:center;width:100%;height:22px;flex:0 0 22px;pointer-events:none;overflow:visible}" in pane
+    assert ".hermes-pv-eye-open,.hermes-pv-eye-closed{position:absolute;left:50%;top:50%;display:flex;align-items:center;justify-content:center;pointer-events:none;transition:opacity .22s ease,transform .22s ease}" in pane
+    assert ".hermes-pv-eye-open{width:28px;height:22px;opacity:0;transform:translate(-50%,-50%) scale(.9)}" in pane
+    assert ".hermes-pv-eye-closed{width:46px;height:22px;opacity:1;color:color-mix(in srgb,var(--ui-accent) 58%,transparent);transform:translate(-50%,-50%) scale(1)}" in pane
+    assert ".hermes-pv-eye-btn:hover:not(:disabled) .hermes-pv-eye-open,.hermes-pv-eye-btn.is-live .hermes-pv-eye-open{opacity:1;transform:translate(-50%,-50%) scale(1)}" in pane
+    assert ".hermes-pv-eye-btn:hover:not(:disabled) .hermes-pv-eye-closed,.hermes-pv-eye-btn.is-live .hermes-pv-eye-closed{opacity:0;transform:translate(-50%,-50%) scale(.93)}" in pane
     ring_line = next(line for line in pane.splitlines() if line.startswith(".hermes-pv-eye-ring{"))
     assert "left:50%;top:50%" in ring_line and "border-radius:50%" in ring_line
-    assert "width:2rem;height:2rem" in ring_line and "border:1.5px solid color-mix(in srgb,var(--ui-accent)" in ring_line
+    assert "width:1.75rem;height:1.75rem" in ring_line and "border:1.5px solid color-mix(in srgb,var(--ui-accent) 52%,transparent)" in ring_line
     iris_line = next(line for line in pane.splitlines() if line.startswith(".hermes-pv-eye-iris{"))
     assert "left:50%;top:50%" in iris_line and "border-radius:50%" in iris_line
-    assert "width:0.8125rem;height:0.8125rem" in iris_line
-    assert "background:color-mix(in srgb,var(--ui-accent)" in iris_line
+    assert "width:0.75rem;height:0.75rem" in iris_line
+    assert "background:color-mix(in srgb,var(--ui-accent) 34%,transparent)" in iris_line
     assert "transform:translate(-50%,-50%)" in ring_line and "transform:translate(-50%,-50%)" in iris_line
+    assert ".hermes-pv-eye-btn-row{position:relative;z-index:1;display:inline-flex;align-items:center;justify-content:center;gap:6px}" in pane
     assert ".hermes-pv-eye-btn-label{position:relative;z-index:1;display:inline-block}" in pane
     assert ".hermes-pv-eye-btn .codicon" not in pane, "no icon styling left on the button"
 
@@ -413,13 +426,14 @@ def test_stop_is_a_real_button_and_stopping_closes_preview_and_history() -> None
     # The button is a smaller oval in the Choose-source style with a drawn closed eye behind
     # the label (lid arc + lashes); no old square stop glyph remains.
     assert "className: 'hermes-pv-stop-art'," in pane
-    assert "viewBox: '0 0 46 20'," in pane
-    assert "jsx('path', { d: 'M2 7C10 17 36 17 44 7' }, 'lid')" in pane
-    assert "jsx('path', { d: 'M8.5 12.2 6.4 15.6' }, 'lash-1')" in pane
-    assert "jsx('path', { d: 'M15.5 14.8 14.6 18' }, 'lash-2')" in pane
-    assert "jsx('path', { d: 'M23 15.4 23 18.8' }, 'lash-3')" in pane
-    assert "jsx('path', { d: 'M30.5 14.8 31.4 18' }, 'lash-4')" in pane
-    assert "jsx('path', { d: 'M37.5 12.2 39.6 15.6' }, 'lash-5')" in pane
+    assert "viewBox: '0 0 46 22'," in pane
+    assert "jsx('path', { d: 'M3 8.2C10 14.6 36 14.6 43 8.2' }, 'lid-upper')" in pane
+    assert "jsx('path', { d: 'M3 11C10 17.4 36 17.4 43 11' }, 'lid-lower')" in pane
+    assert "jsx('path', { d: 'M8.5 13.2 6.4 16.4' }, 'lash-1')" in pane
+    assert "jsx('path', { d: 'M15.2 15.7 14.3 18.9' }, 'lash-2')" in pane
+    assert "jsx('path', { d: 'M23 16.5 23 19.7' }, 'lash-3')" in pane
+    assert "jsx('path', { d: 'M30.8 15.7 31.7 18.9' }, 'lash-4')" in pane
+    assert "jsx('path', { d: 'M37.5 13.2 39.6 16.4' }, 'lash-5')" in pane
     assert "jsx('span', { className: 'hermes-pv-stop-label', children: 'Stop' })" in pane
     assert "hermes-pv-stop-glyph" not in pane
     stop_rule = next(
@@ -433,9 +447,9 @@ def test_stop_is_a_real_button_and_stopping_closes_preview_and_history() -> None
     assert ".hermes-pv-stop-btn:hover:not(:disabled){" in pane
     assert ".hermes-pv-stop-btn:focus-visible{" in pane
     assert ".hermes-pv-stop-art{position:absolute;left:50%;top:50%" in pane
-    assert "width:46px;height:20px" in pane
+    assert "width:46px;height:22px" in pane
     assert "color:color-mix(in srgb,var(--ui-accent) 58%,transparent)" in pane
-    assert ".hermes-pv-stop-art svg{display:block;width:46px;height:20px}" in pane
+    assert ".hermes-pv-stop-art svg{display:block;width:46px;height:22px}" in pane
     assert ".hermes-pv-stop-label{position:relative;z-index:1;display:inline-block;text-shadow:0 1px 2px color-mix(in srgb,#000 22%,transparent)}" in pane
     assert "jsx(Button, {" not in pane[pane.index("className: 'hermes-pv-subrow'") : pane.index("className: 'hermes-pv-subrow'") + 400]
     # Preview + history are running-only now.

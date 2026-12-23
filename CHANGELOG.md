@@ -3,6 +3,29 @@
 All notable changes to this plugin. Nothing before the first public release was published, so
 `1.0.0` covers the whole plugin as shipped.
 
+## [2.7.3] - 2026-12-23
+
+### Changed
+- **The main Choose-source button now rests as a closed eye and opens on hover / while a
+  source is selected.** Its art is a 22 px stack above a label row (`hermes-pv-eye-btn-row`,
+  button `2.9rem` tall, column layout): a closed-eye SVG (two nearly touching eyelids +
+  five lashes, accent 58 %) is visible by default; the open ring + iris icon (28 px ring,
+  0.75rem iris) crossfades in (`opacity` + slight scale, `.22s` ease) on
+  `:hover:not(:disabled)` and whenever `.is-live` is set — so it stays open while watching
+  and smoothly closes again when stopped / on mouse-leave.
+- **Both closed-eye buttons now draw two nearly-touching eyelid curves sealed at the center**
+  (upper `M3 8.2C10 14.6 36 14.6 43 8.2`, lower `M3 11C10 17.4 36 17.4 43 11`, ~2.5 px gap
+  mid-eye) plus five downward lashes, in the shared 46 × 22 viewBox (Stop art 46 × 22 px;
+  Choose closed layer 46 × 22 px). Reads as an actual closed eye rather than a single arc.
+- README pane notes updated for the closed/open eye source button and the closed-eye Stop.
+
+### Tests
+- Pane test + harness (`pane.mjs` 49/49): source button asserts the stacked open/closed art,
+  ring+iris group, closed SVG lid/lash paths, default-closed CSS and hover/live open
+  crossfade selectors, label row, `2.9rem` height; Stop test asserts the two-lid SVG and
+  46 × 22 art. Full suite green; ruff clean; `hermes plugins validate` passed; JS OK;
+  dark/light four-state mockup visually checked.
+
 ## [2.7.2] - 2026-12-23
 
 ### Changed
