@@ -161,8 +161,10 @@ def test_the_sidebar_pane_is_hide_only_chrome_with_a_fancy_title() -> None:
     assert "tabTitleText: () => 'Peripheral Vision'" in pane
     # The header's own classes live on the plugin stylesheet (Tailwind never compiles this file).
     assert ".hermes-pv-head{" in pane and ".hermes-pv-head-badge{" in pane and ".hermes-pv-head-title{" in pane
-    # The source button is a pill (the app Button otherwise carries a 2.5px radius).
-    assert "className: 'rounded-full px-3.5'" in pane
+    # The source button is a centered, eye-shaped oval on the plugin's own stylesheet.
+    assert "className: 'hermes-pv-choose-row'," in pane
+    assert "className: `hermes-pv-eye-btn${running ? ' is-live' : ''}`," in pane
+    assert ".hermes-pv-eye-btn{" in pane
 
 
 def test_the_chip_owns_the_sidebar_toggle_on_a_host_without_dismiss_pane() -> None:
@@ -244,7 +246,10 @@ def test_the_snapshot_tools_carry_capture_control() -> None:
     assert "children: 'Capture control:'" not in pane, 'the label is stacked, no inline colon line'
     # The label has no box of its own any more: it lives inside the capsule.
     assert ".hermes-pv-capture-label{display:inline-flex;flex-direction:column;align-items:center;justify-content:center;align-self:stretch;padding:0 8px 0 11px;" in pane
-    assert "border-radius:8px" not in pane, "no separate rounded label box"
+    capture_label_line = next(
+        line for line in pane.splitlines() if line.startswith(".hermes-pv-capture-label{")
+    )
+    assert "border-radius:8px" not in capture_label_line, "no separate rounded label box"
     # Plain <button> options (not the app's Button) with side classes for the capsule ends.
     assert "children: jsx('button', {" in pane
     capture_block = pane[pane.index("// Capture control"):pane.index("// The live snapshot overlay")]
@@ -274,18 +279,67 @@ def test_the_snapshot_tools_carry_capture_control() -> None:
     assert "or the model’s own snapshot-tool call" in pane
 
 
-def test_the_blink_rate_has_no_manual_option_left() -> None:
-    """Manual was only there to hold the snapshot buttons; they live in the composer now, so
-    the dropdown is just the rhythms and nothing in the plugin still gates on it."""
+def test_the_blink_rate_is_a_typed_value_not_a_dropdown() -> None:
+    """The blink rate is manual config now: a text box with a format hint, seconds or ms, and
+    an empty box means the 5-second default. No fixed dropdown list and no 'manual' rhythm
+    option (snapshots live in the composer buttons)."""
     pane = PANE.read_text(encoding="utf-8")
     assert "{ value: '0', label: 'manual' }" not in pane
     assert "snapshotsSupported" not in pane
-    assert "INTERVALS.map(option =>" in pane
+    assert "INTERVALS" not in pane, "the fixed dropdown list is gone"
+    assert "const BLINK_DEFAULT_MS = 5000" in pane
+    assert "function parseBlinkInput(raw) {" in pane
+    assert "function formatBlink(ms) {" in pane
+    assert "if (!text) return { ms: BLINK_DEFAULT_MS, empty: true }" in pane
+    assert "const unit = match[2] || 's'" in pane
+    assert "unit.startsWith('m') ? amount : amount * 1000" in pane
+    assert "ms < BLINK_MIN_MS || ms > BLINK_MAX_MS" in pane
+    assert "const unit = match" in pane and "a bare number is seconds" in pane
+    # The box: text input, format hint placeholder/title/aria, commits on blur or Enter, Esc cancels.
+    assert "className: 'hermes-pv-blink-input'" in pane
+    assert "placeholder: 'e.g. 5s, 1.5s, 500ms'" in pane
+    assert "'aria-label': `blink rate — ${BLINK_HINT}`" in pane
+    assert "title: `Blink rate: ${BLINK_HINT}`" in pane
+    assert "onBlur: commitInterval" in pane
+    assert "onChange: event => setIntervalDraft(event.target.value)" in pane
+    assert "if (event.key === 'Enter') {" in pane and "event.currentTarget.blur()" in pane
+    assert "const commitInterval = useCallback(() => {" in pane
+    assert "if (parsed.ms === Number(intervalShownMs)) return" in pane
+    assert "setIntervalDraft(null)" in pane
+    assert "const intervalText = intervalDraft !== null ? intervalDraft : formatBlink(intervalShownMs)" in pane
+    assert "body: { interval_ms: ms }" in pane
+    assert ".hermes-pv-blink-input{" in pane
     assert "Manual checks nothing on its own" not in pane
     assert (
         "Snapshots stay on demand — the buttons beside + in the composer capture whenever you click them."
         in pane
     )
+
+
+def test_the_source_button_is_a_centered_eye_shaped_oval() -> None:
+    """The Choose-source button sits centered under the title, with an eye icon and an
+    elliptical (eye/lens) outline — rounder than the old pill; Stop moves to its own centered
+    row so the eye stays dead-center."""
+    pane = PANE.read_text(encoding="utf-8")
+    # Centering: header row centered, button row centered, stop row centered.
+    assert ".hermes-pv-head{display:flex;align-items:center;justify-content:center;gap:9px;min-width:0}" in pane
+    assert ".hermes-pv-choose-row{display:flex;justify-content:center}" in pane
+    assert ".hermes-pv-subrow{display:flex;justify-content:center}" in pane
+    # Eye shape: an ellipse outline (50% border-radius) on a wide, short button.
+    eye_rule = next(
+        (line for line in pane.splitlines() if line.startswith(".hermes-pv-eye-btn{")), ""
+    )
+    assert "border-radius:50%!important" in eye_rule
+    assert "min-width:11.25rem" in eye_rule and "height:2.25rem" in eye_rule
+    assert "gap:7px" in eye_rule
+    assert "align-items:center;justify-content:center" in eye_rule
+    # Markup: plain button with eye icon + label, centered wrapper, Stop on its own row below.
+    assert "className: 'hermes-pv-choose-row'," in pane
+    assert "className: `hermes-pv-eye-btn${running ? ' is-live' : ''}`," in pane
+    assert "children: busy ? jsx(GlyphSpinner, {}) : jsx(Codicon, { name: 'eye' })" in pane
+    assert "children: running ? 'Change source…' : 'Choose source…'" in pane
+    assert "className: 'rounded-full px-3.5'" not in pane, "the old pill Button is replaced"
+    assert "children: 'Stop'" in pane
 
 
 def test_composer_snapshot_menus_show_the_pane_picker_previews() -> None:

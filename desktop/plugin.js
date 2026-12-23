@@ -94,13 +94,43 @@ const SNAP_SESSION = atom(null)
 const PANE_LIVE = atom(false)
 
 // The watch's rhythm. There is no "manual" entry: the snapshot buttons live in the composer
-// now, so a watched source always keeps its own blink rate.
-const INTERVALS = [
-  { value: '1000', label: 'every 1s' },
-  { value: '2000', label: 'every 2s' },
-  { value: '5000', label: 'every 5s' },
-  { value: '10000', label: 'every 10s' }
-]
+// now, so a watched source always keeps its own blink rate. The rate itself is a free-text
+// input instead of a fixed list: seconds ("5", "5s", "1.5s") or milliseconds ("500ms"), and an
+// empty box means the 5-second default. The backend accepts 500..600000 ms.
+const BLINK_DEFAULT_MS = 5000
+const BLINK_MIN_MS = 500
+const BLINK_MAX_MS = 600000
+const BLINK_HINT =
+  'seconds like 5s or 1.5s, or milliseconds like 500ms (0.5s–600s). An empty box means 5s.'
+
+function parseBlinkInput(raw) {
+  const text = String(raw == null ? '' : raw)
+    .trim()
+    .toLowerCase()
+    .replace(/\s+/g, ' ')
+  if (!text) return { ms: BLINK_DEFAULT_MS, empty: true }
+  const match = /^([0-9]+(?:\.[0-9]+)?)\s*(ms|msec|milliseconds?|s|sec|secs|seconds?)?$/.exec(text)
+  if (!match) {
+    return {
+      error: 'Blink rate format: seconds like “5s” or “1.5s”, or milliseconds like “500ms”. Empty = 5s.'
+    }
+  }
+  const amount = Number(match[1])
+  const unit = match[2] || 's' // a bare number is seconds: "5" and "5s" both mean every 5 seconds
+  const ms = Math.round(unit.startsWith('m') ? amount : amount * 1000)
+  if (!Number.isFinite(ms) || ms < BLINK_MIN_MS || ms > BLINK_MAX_MS) {
+    return { error: 'Blink rate must be between 0.5s and 600s (500–600000 ms).' }
+  }
+  return { ms }
+}
+
+function formatBlink(ms) {
+  const value = Number(ms)
+  if (!Number.isFinite(value) || value <= 0) return `${BLINK_DEFAULT_MS / 1000}s`
+  if (value % 1000 === 0) return `${value / 1000}s`
+  if (value >= 1000) return `${Number((value / 1000).toFixed(3))}s`
+  return `${Math.round(value)}ms`
+}
 
 // Every selectable source, listed together: displays, application windows and
 // cameras under one flat picker. The backend sends all three kinds at once, so
@@ -1025,8 +1055,11 @@ function PeripheralVisionPane({ ctx }) {
   const [pickerOpen, setPickerOpen] = useState(false)
   const [showVirtual, setShowVirtual] = useState(false)
   const [chosen, setChosen] = useState(null)
-  // The Blink-rate pick: optimistic while its POST is in flight; '' until then.
+  // The Blink-rate pick: optimistic while its POST is in flight; '' until then. intervalDraft
+  // holds what the user is typing (null = show the formatted value the backend/optimistic
+  // state says); committed on Enter or blur.
   const [intervalPick, setIntervalPick] = useState('')
+  const [intervalDraft, setIntervalDraft] = useState(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   // The inject-mode pick: optimistic while the POST is in flight, then /status is the
@@ -1094,10 +1127,11 @@ function PeripheralVisionPane({ ctx }) {
   const injectState = data.inject_mode || null
   const injectMode = injectPick || (injectState && injectState.mode) || 'on_mention'
   const injectOrigin = injectPick ? 'pane' : (injectState && injectState.source) || 'default'
-  // The blink rate — pane pick > backend state > default. No manual mode: the snapshot
-  // tools are on demand in the composer, so the watch always keeps a rhythm.
+  // The blink rate — input draft > pane pick > backend state > the 5-second default.
   const intervalState = data.interval || null
   const intervalMs = intervalPick || (intervalState ? String(intervalState.ms) : '5000')
+  const intervalShownMs = intervalPick || (intervalState ? intervalState.ms : BLINK_DEFAULT_MS)
+  const intervalText = intervalDraft !== null ? intervalDraft : formatBlink(intervalShownMs)
   // The chat on screen — peripheral vision describes frames with ITS model.
   const focusedSessionId = useValue(host.state.focusedSessionId)
   const activeSessionId = useValue(host.state.activeSessionId)
@@ -1227,15 +1261,16 @@ function PeripheralVisionPane({ ctx }) {
     [ctx, queryClient]
   )
 
-  // The interval pick: applied to a running watch within a tick and
+  // The interval edit: applied to a running watch within a tick and
   // persisted for the next one — no restart anywhere.
   const changeInterval = useCallback(
-    async value => {
+    async msValue => {
+      const ms = Number(msValue)
       haptic('tap')
-      setIntervalPick(value)
+      setIntervalPick(String(ms))
       setError('')
       try {
-        const result = await ctx.rest('/interval', { method: 'POST', body: { interval_ms: Number(value) } })
+        const result = await ctx.rest('/interval', { method: 'POST', body: { interval_ms: ms } })
         if (result && result.ok === false) {
           setError(result.error || 'could not set the rhythm')
           return
@@ -1250,6 +1285,21 @@ function PeripheralVisionPane({ ctx }) {
     },
     [ctx, queryClient]
   )
+
+  // Commit the blink-rate box (Enter / blur). Empty = the 5-second default; a bad format keeps
+  // the draft so it can be corrected, and the error line explains the accepted shapes.
+  const commitInterval = useCallback(() => {
+    if (intervalDraft === null) return
+    const parsed = parseBlinkInput(intervalDraft)
+    if (parsed.error) {
+      setError(parsed.error)
+      return
+    }
+    setError('')
+    setIntervalDraft(null)
+    if (parsed.ms === Number(intervalShownMs)) return
+    changeInterval(parsed.ms)
+  }, [intervalDraft, intervalShownMs, changeInterval])
 
   const recent = data.recent || []
   const shot =
@@ -1273,23 +1323,35 @@ function PeripheralVisionPane({ ctx }) {
         ]
       }),
 
-      jsxs('div', {
-        className: 'flex flex-wrap items-center gap-2',
-        children: [
-          jsx(Button, {
-            size: 'sm',
-            variant: running ? 'secondary' : 'default',
-            disabled: busy,
-            onClick: openPicker,
-            className: 'rounded-full px-3.5',
-            children: running ? 'Change source…' : 'Choose source…'
-          }),
-          running
-            ? jsx(Button, { size: 'sm', variant: 'ghost', disabled: busy, onClick: stop, children: 'Stop' })
-            : null,
-          busy ? jsx(GlyphSpinner, {}) : null
-        ]
+      jsx('div', {
+        className: 'hermes-pv-choose-row',
+        children: jsxs('button', {
+          type: 'button',
+          className: `hermes-pv-eye-btn${running ? ' is-live' : ''}`,
+          disabled: busy,
+          onClick: openPicker,
+          'aria-label': running ? 'Change the watched source' : 'Choose a source',
+          title: running ? 'Change the watched source' : 'Choose a source',
+          children: [
+            jsx('span', {
+              className: 'hermes-pv-eye-btn-icon',
+              'aria-hidden': true,
+              children: busy ? jsx(GlyphSpinner, {}) : jsx(Codicon, { name: 'eye' })
+            }),
+            jsx('span', {
+              className: 'hermes-pv-eye-btn-label',
+              children: running ? 'Change source…' : 'Choose source…'
+            })
+          ]
+        })
       }),
+
+      running
+        ? jsx('div', {
+            className: 'hermes-pv-subrow',
+            children: jsx(Button, { size: 'sm', variant: 'ghost', disabled: busy, onClick: stop, children: 'Stop' })
+          })
+        : null,
 
       jsx('div', {
         className: 'text-xs text-(--ui-text-quaternary)',
@@ -1331,20 +1393,27 @@ function PeripheralVisionPane({ ctx }) {
         children: [
           jsx('span', { children: 'Blink rate:' }),
           jsx(Tip, {
-            label:
-              'How often the watch looks for changes. Snapshots stay on demand — the buttons beside + in the composer capture whenever you click them.',
-            children: jsx(Select, {
-              value: intervalMs,
-              onValueChange: changeInterval,
-              children: jsxs(SelectTrigger, {
-                className: 'h-6 w-28 text-xs',
-                'aria-label': 'blink rate',
-                children: [jsx(SelectValue, {}), jsx(SelectContent, {
-                  children: INTERVALS.map(option =>
-                    jsx(SelectItem, { value: option.value, children: option.label }, option.value)
-                  )
-                })]
-              })
+            label: `How often the watch looks for changes — ${BLINK_HINT} Snapshots stay on demand — the buttons beside + in the composer capture whenever you click them.`,
+            children: jsx('input', {
+              type: 'text',
+              className: 'hermes-pv-blink-input',
+              inputMode: 'decimal',
+              spellCheck: false,
+              autoComplete: 'off',
+              'aria-label': `blink rate — ${BLINK_HINT}`,
+              placeholder: 'e.g. 5s, 1.5s, 500ms',
+              title: `Blink rate: ${BLINK_HINT}`,
+              value: intervalText,
+              onChange: event => setIntervalDraft(event.target.value),
+              onBlur: commitInterval,
+              onKeyDown: event => {
+                if (event.key === 'Enter') {
+                  event.preventDefault()
+                  event.currentTarget.blur()
+                } else if (event.key === 'Escape') {
+                  setIntervalDraft(null)
+                }
+              }
             })
           })
         ]
@@ -1662,7 +1731,21 @@ const CHIP_CSS = `
 .hermes-pv-chip-icon{display:flex;align-items:center;justify-content:center;width:12px;height:12px;flex-shrink:0;overflow:hidden}
 .hermes-pv-chip-icon svg{width:12px;height:12px}
 .hermes-pv-chip-label{white-space:nowrap;font-variant-numeric:tabular-nums}
-.hermes-pv-head{display:flex;align-items:center;gap:9px;min-width:0}
+.hermes-pv-head{display:flex;align-items:center;justify-content:center;gap:9px;min-width:0}
+.hermes-pv-choose-row{display:flex;justify-content:center}
+.hermes-pv-eye-btn{position:relative;display:inline-flex;align-items:center;justify-content:center;gap:7px;min-width:11.25rem;height:2.25rem;margin:0 auto;padding:0 1.75rem;border:1px solid color-mix(in srgb,var(--ui-accent) 44%,transparent);border-radius:50%!important;background:linear-gradient(180deg,color-mix(in srgb,var(--ui-accent) 22%,transparent),color-mix(in srgb,var(--ui-accent) 7%,transparent))!important;color:var(--ui-text-primary)!important;font-family:inherit;font-size:0.8125rem!important;font-weight:600!important;line-height:1!important;letter-spacing:.015em!important;white-space:nowrap;cursor:pointer;box-shadow:inset 0 1px 0 color-mix(in srgb,var(--ui-text-primary) 9%,transparent),inset 0 0 0 1px color-mix(in srgb,var(--ui-accent) 22%,transparent),0 4px 14px -7px color-mix(in srgb,var(--ui-accent) 62%,transparent);transition:transform .16s ease,box-shadow .18s ease,background .18s ease;appearance:none;-webkit-appearance:none}
+.hermes-pv-eye-btn:hover:not(:disabled){transform:translateY(-1px);background:linear-gradient(180deg,color-mix(in srgb,var(--ui-accent) 30%,transparent),color-mix(in srgb,var(--ui-accent) 10%,transparent))!important;box-shadow:inset 0 1px 0 color-mix(in srgb,var(--ui-text-primary) 12%,transparent),inset 0 0 0 1px color-mix(in srgb,var(--ui-accent) 40%,transparent),0 6px 18px -7px color-mix(in srgb,var(--ui-accent) 78%,transparent)}
+.hermes-pv-eye-btn:active:not(:disabled){transform:translateY(0)}
+.hermes-pv-eye-btn:disabled{opacity:.62;cursor:default}
+.hermes-pv-eye-btn:focus-visible{outline:2px solid var(--ui-accent);outline-offset:2px}
+.hermes-pv-eye-btn.is-live{background:linear-gradient(180deg,color-mix(in srgb,var(--ui-accent) 32%,transparent),color-mix(in srgb,var(--ui-accent) 11%,transparent))!important;box-shadow:inset 0 1px 0 color-mix(in srgb,var(--ui-text-primary) 11%,transparent),inset 0 0 0 1px color-mix(in srgb,var(--ui-accent) 50%,transparent),0 0 18px -4px color-mix(in srgb,var(--ui-accent) 70%,transparent)}
+.hermes-pv-eye-btn-icon{display:inline-flex;align-items:center;justify-content:center;width:15px;height:15px;flex:0 0 auto}
+.hermes-pv-eye-btn .codicon{font-size:0.9375rem!important;line-height:1!important;color:var(--ui-accent)!important}
+.hermes-pv-eye-btn-label{display:inline-block}
+.hermes-pv-subrow{display:flex;justify-content:center}
+.hermes-pv-blink-input{width:10.75rem;height:1.5rem;margin:0;padding:0 8px;border:1px solid var(--ui-stroke-secondary);border-radius:8px!important;background:color-mix(in srgb,var(--ui-text-primary) 4%,transparent)!important;color:var(--ui-text-primary)!important;font-family:inherit;font-size:0.75rem;line-height:1;outline:none;box-shadow:none;appearance:none;-webkit-appearance:none}
+.hermes-pv-blink-input::placeholder{color:var(--ui-text-quaternary)}
+.hermes-pv-blink-input:focus{border-color:color-mix(in srgb,var(--ui-accent) 55%,transparent);box-shadow:0 0 0 2px color-mix(in srgb,var(--ui-accent) 22%,transparent)}
 .hermes-pv-head-badge{display:flex;align-items:center;justify-content:center;width:26px;height:26px;flex:0 0 auto;border-radius:9px;color:var(--ui-accent);background:linear-gradient(145deg,color-mix(in srgb,var(--ui-accent) 24%,transparent),color-mix(in srgb,var(--ui-accent) 6%,transparent));box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--ui-accent) 30%,transparent);transition:box-shadow .18s ease,background .18s ease}
 .hermes-pv-head-badge .codicon{font-size:15px;line-height:1}
 .hermes-pv-head.is-live .hermes-pv-head-badge{background:linear-gradient(145deg,color-mix(in srgb,var(--ui-accent) 38%,transparent),color-mix(in srgb,var(--ui-accent) 10%,transparent));box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--ui-accent) 48%,transparent),0 0 16px -5px var(--ui-accent)}

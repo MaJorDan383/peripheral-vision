@@ -3,6 +3,35 @@
 All notable changes to this plugin. Nothing before the first public release was published, so
 `1.0.0` covers the whole plugin as shipped.
 
+## [2.5.0] - 2026-12-22
+
+### Changed
+- **Blink rate is a typed value now, not a dropdown.** The pane's Blink rate row renders a text
+  input with a format hint (`placeholder: "e.g. 5s, 1.5s, 500ms"`; the title, aria-label and
+  tooltip spell it out: seconds like `5s` or `1.5s`, or milliseconds like `500ms`; range
+  0.5s–600s; **an empty box means the 5-second default**). A bare number counts as seconds
+  (`5` == `5s`). The box commits on Enter or blur (Escape cancels), parses locally before
+  POSTing `{interval_ms}` to `/interval` (bad formats never cost a round-trip), shows the error
+  line for bad/out-of-range input, skips the POST when the value didn't change, and displays
+  the current value in a compact human format (`5s`, `1.5s`, `500ms`). The fixed `INTERVALS`
+  list and its Select are gone; README + Snapshots note updated accordingly.
+- **The Choose-source button is a centered, eye-shaped oval under the title.** The pane header
+  row is centered (eye badge + gradient "Peripheral Vision" title) and the source button sits
+  centered directly beneath it: a plain `<button>` on the plugin's own stylesheet with an
+  elliptical (50% border-radius) outline on an 11.25rem × 2.25rem box, accent gradient fill,
+  an eye icon (swapped for the spinner while busy) and the `Choose source…` / `Change source…`
+  label; the outline/glow lights up (`is-live`) while the watch runs. `Stop` moved to its own
+  centered row below so the eye button stays dead-center.
+
+### Tests
+- `tests/test_pane_helpers.py`: the old pill/dropdown assertions are replaced with the manual
+  blink-input checks (default 5000, parser/format helpers, placeholder/title hints, blur/Enter
+  commit, no `INTERVALS`) and the centered eye-button checks (centered header/row/subrow CSS,
+  elliptical outline rule, eye icon + label markup, old pill gone). Harness `pane.mjs` is now
+  27/27 and exercises `parseBlinkInput` / `formatBlink` directly from the shipped source
+  (`""`→5000, `5`/`5s`→5000, `1.5s`→1500, `500ms`→500, bounds, bad text, round-trip).
+  **405 passed / 1 skipped** (Python), ruff clean, `hermes plugins validate` passed.
+
 ## [2.4.3] - 2026-12-22
 
 ### Changed — faster picker camera previews (no always-on webcam)

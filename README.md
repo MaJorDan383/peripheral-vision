@@ -233,7 +233,7 @@ choose a display, window, or camera in the desktop pane. The pane shows:
 3. **Camera picker** — switch between connected cameras; software cameras (a phone's virtual camera, headset feeds, broadcast filters) stay hidden behind a **Show virtual cameras** tick in that list
 4. **Vision candidates** — read-only list of models in your config that can see, shown when the session model cannot
 5. **Inject picker** ("Rides your turns") — when fresh readings are shared; see [Injection modes](#injection-modes)
-6. **Blink rate** — how often the watch checks for changes (every 1s / 2s / 5s / 10s — every watched source always keeps a rhythm); snapshots from the composer buttons are on demand at any rate; see [Snapshots](#snapshots)
+6. **Blink rate** — a typed value (not a list): seconds like `5s` or `1.5s`, or milliseconds like `500ms` (0.5s–600s); an empty box means the 5-second default. Every watched source always keeps a rhythm; snapshots from the composer buttons are on demand at any rate; see [Snapshots](#snapshots). The **Choose source** / **Change source** button sits centered under the title with an eye-shaped oval outline
 7. **Status** — live status of the capture engine, frame count, source info
 
 Once a source is selected, descriptions are injected into Hermes context before a response,
@@ -283,7 +283,7 @@ resolution, saves a PNG under the plugin's state directory (`snaps/`), and stage
 chat **message input**, ready to send like any other image. No drag? The whole frame is taken.
 The folder holds the crop you just took and the one before it — nothing older, so a session of
 retakes can't fill the disk, and the image in the input rides the response's own bytes rather
-than the file. A pick of the Blink rate is applied to a running watch without a restart; there
+than the file. A Blink rate edit (typed into the pane's box — e.g. `5s`, `1.5s`, `500ms`; empty = `5s`) is applied to a running watch without a restart; there
 is no manual rhythm — a watch always keeps blinking, and snapshots are on demand. The crop view
 is fed at up to 1920 px wide for a display/window still, while a camera's live feed is a lighter
 1280 px preview re-encoded each poll (the poll itself is 500 ms), and the crop itself is cut
