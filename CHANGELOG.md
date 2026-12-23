@@ -3,6 +3,22 @@
 All notable changes to this plugin. Nothing before the first public release was published, so
 `1.0.0` covers the whole plugin as shipped.
 
+## [2.7.5] - 2026-12-23
+
+### Fixed
+- **Closed-eye eyelids now touch the outer edges of the oval on both buttons.** The SVG
+  eyelid curves start/end at the full viewBox width (`x=0` → `180` on Choose-source,
+  `x=0` → `98` on Stop) instead of being inset, so both lines run edge-to-edge and meet the
+  oval sides (the art overlay's `border-radius` clips them exactly at the border).
+- **Eyelashes are thinner than the lids.** Each lash path now sets its own `strokeWidth`
+  (`1.1` on Choose-source, `1` on Stop) while the eyelids keep `2` / `1.8` px.
+
+### Tests
+- `tests/test_pane_helpers.py` + harness `pane.mjs` (49/49): assert the edge-to-edge lid
+  paths (`M0 16…180 16`, `M0 18.5…180 18.5`, `M0 11…98 11`, `M0 14.5…98 14.5`) and the thinner
+  per-lash `strokeWidth` (1.1 / 1). Full suite green; ruff clean; `hermes plugins validate`
+  passed; JS OK; rendered dark/light state mockup visually confirmed.
+
 ## [2.7.4] - 2026-12-23
 
 ### Changed

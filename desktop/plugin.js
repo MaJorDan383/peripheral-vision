@@ -1537,15 +1537,15 @@ function PeripheralVisionPane({ ctx }) {
                     strokeWidth: 2,
                     strokeLinecap: 'round',
                     children: [
-                      jsx('path', { d: 'M8 13.5C44 27.5 136 27.5 172 13.5' }, 'lid-upper'),
-                      jsx('path', { d: 'M8 19C44 33 136 33 172 19' }, 'lid-lower'),
-                      jsx('path', { d: 'M28 24.8 25 29.8' }, 'lash-1'),
-                      jsx('path', { d: 'M50 27.7 48 32.9' }, 'lash-2'),
-                      jsx('path', { d: 'M72 29.3 71 34.5' }, 'lash-3'),
-                      jsx('path', { d: 'M90 29.6 90 35' }, 'lash-4'),
-                      jsx('path', { d: 'M108 29.3 109 34.5' }, 'lash-5'),
-                      jsx('path', { d: 'M130 27.7 132 32.9' }, 'lash-6'),
-                      jsx('path', { d: 'M152 24.8 155 29.8' }, 'lash-7')
+                      jsx('path', { d: 'M0 16C42 27 138 27 180 16' }, 'lid-upper'),
+                      jsx('path', { d: 'M0 18.5C42 31 138 31 180 18.5' }, 'lid-lower'),
+                      jsx('path', { d: 'M28 24.6 25 29.6', strokeWidth: 1.1 }, 'lash-1'),
+                      jsx('path', { d: 'M50 27.1 48 32.3', strokeWidth: 1.1 }, 'lash-2'),
+                      jsx('path', { d: 'M72 28.1 71 33.3', strokeWidth: 1.1 }, 'lash-3'),
+                      jsx('path', { d: 'M90 28 90 33.4', strokeWidth: 1.1 }, 'lash-4'),
+                      jsx('path', { d: 'M108 28.1 109 33.3', strokeWidth: 1.1 }, 'lash-5'),
+                      jsx('path', { d: 'M130 27.1 132 32.3', strokeWidth: 1.1 }, 'lash-6'),
+                      jsx('path', { d: 'M152 24.6 155 29.6', strokeWidth: 1.1 }, 'lash-7')
                     ]
                   })
                 })
@@ -1588,13 +1588,13 @@ function PeripheralVisionPane({ ctx }) {
                     strokeWidth: 1.8,
                     strokeLinecap: 'round',
                     children: [
-                      jsx('path', { d: 'M5 11C22 20.5 76 20.5 93 11' }, 'lid-upper'),
-                      jsx('path', { d: 'M5 16C22 25.5 76 25.5 93 16' }, 'lid-lower'),
-                      jsx('path', { d: 'M24 21.4 22 26.2' }, 'lash-1'),
-                      jsx('path', { d: 'M42 23 41 28' }, 'lash-2'),
-                      jsx('path', { d: 'M49 23.2 49 28.2' }, 'lash-3'),
-                      jsx('path', { d: 'M56 23 57 28' }, 'lash-4'),
-                      jsx('path', { d: 'M74 21.4 76 26.2' }, 'lash-5')
+                      jsx('path', { d: 'M0 11C22 19.5 76 19.5 98 11' }, 'lid-upper'),
+                      jsx('path', { d: 'M0 14.5C22 24 76 24 98 14.5' }, 'lid-lower'),
+                      jsx('path', { d: 'M24 20.1 22 24.9', strokeWidth: 1 }, 'lash-1'),
+                      jsx('path', { d: 'M42 21.6 41 26.4', strokeWidth: 1 }, 'lash-2'),
+                      jsx('path', { d: 'M49 21.9 49 26.9', strokeWidth: 1 }, 'lash-3'),
+                      jsx('path', { d: 'M56 21.6 57 26.4', strokeWidth: 1 }, 'lash-4'),
+                      jsx('path', { d: 'M74 20.1 76 24.9', strokeWidth: 1 }, 'lash-5')
                     ]
                   })
                 }),
