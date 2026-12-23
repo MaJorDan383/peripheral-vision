@@ -3,6 +3,30 @@
 All notable changes to this plugin. Nothing before the first public release was published, so
 `1.0.0` covers the whole plugin as shipped.
 
+## [2.7.4] - 2026-12-23
+
+### Changed
+- **Closed eyelids and lashes now span the entire oval, and the open iris is centered
+  again.** The Choose-source button is back to its single-row oval (`2.25rem`, gap `7px`,
+  art overlay `inset:0` behind the label); the open ring + iris returned to its original
+  centered size/placement (`2rem` ring, `0.8125rem` iris) and crossfades in on hover / live.
+  The closed state is a full-oval SVG (`viewBox 0 0 180 38`, `preserveAspectRatio: none`,
+  width/height 100 %) with two nearly touching eyelid curves (~5.5-unit center gap),
+  seven lashes distributed across the full width, stroke 2 px and accent 64 % so the lids
+  remain visible behind the label.
+- **Stop's closed eye now spans its whole oval too**: full-size inset SVG
+  (`viewBox 0 0 98 32`, `preserveAspectRatio: none`), two sealed eyelid curves, five lashes
+  across the width, stroke 1.8 px, accent 64 %.
+- README pane notes updated for the full-oval closed eye and centered open iris.
+
+### Tests
+- Pane test + harness (`pane.mjs` 49/49): source button asserts the single-row `2.25rem`
+  layout, full-oval closed SVG (180 × 38 paths, 7 lashes, preserveAspectRatio none), restored
+  `2rem`/`0.8125rem` centered ring+iris CSS, default-closed / hover+live crossfade; Stop
+  asserts the 98 × 32 full-oval two-lid/5-lash SVG and inset art CSS. Full suite green;
+  ruff clean; `hermes plugins validate` passed; JS OK; dark/light state mockup visually
+  reviewed.
+
 ## [2.7.3] - 2026-12-23
 
 ### Changed
