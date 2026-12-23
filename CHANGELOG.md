@@ -3,6 +3,24 @@
 All notable changes to this plugin. Nothing before the first public release was published, so
 `1.0.0` covers the whole plugin as shipped.
 
+## [2.5.1] - 2026-12-23
+
+### Changed
+- **The Choose-source button's eye glyph is gone; the eye is now drawn behind the label.**
+  Inside the wide elliptical button a decorative layer (`aria-hidden`, `pointer-events:none`,
+  centered, clipped by the ellipse) draws an outer circle outline (ring: 2rem, 1.5px accent
+  border) and a smaller filled iris circle (0.8125rem, accent fill + hairline ring) concentric
+  at the button's center, behind the `z-index:1` label. Ring/iris brighten on hover and in the
+  live (`is-live`) state; off-state intensities stay subtle (ring 36%, iris 24%) so the label
+  text reads cleanly over the drawing — checked in dark and light. The old `Codicon eye` icon
+  span is removed; the busy spinner moved to its own `.hermes-pv-eye-busy` layer.
+
+### Tests
+- `tests/test_pane_helpers.py` + harness `pane.mjs`: the button block carries no Codicon and no
+  `hermes-pv-eye-btn-icon`; art layer comes first, label second; ring + iris markup order and
+  their concentric CSS (circle outline, filled iris, `left/top:50%`, `translate(-50%,-50%)`,
+  label `position:relative;z-index:1`) are asserted. `pane.mjs` 32/32; 406 passed / 1 skipped.
+
 ## [2.5.0] - 2026-12-22
 
 ### Changed

@@ -1334,14 +1334,24 @@ function PeripheralVisionPane({ ctx }) {
           title: running ? 'Change the watched source' : 'Choose a source',
           children: [
             jsx('span', {
-              className: 'hermes-pv-eye-btn-icon',
+              className: 'hermes-pv-eye-art',
               'aria-hidden': true,
-              children: busy ? jsx(GlyphSpinner, {}) : jsx(Codicon, { name: 'eye' })
+              children: [
+                jsx('span', { className: 'hermes-pv-eye-ring' }),
+                jsx('span', { className: 'hermes-pv-eye-iris' })
+              ]
             }),
             jsx('span', {
               className: 'hermes-pv-eye-btn-label',
               children: running ? 'Change source…' : 'Choose source…'
-            })
+            }),
+            busy
+              ? jsx('span', {
+                  className: 'hermes-pv-eye-busy',
+                  'aria-hidden': true,
+                  children: jsx(GlyphSpinner, {})
+                })
+              : null
           ]
         })
       }),
@@ -1739,9 +1749,15 @@ const CHIP_CSS = `
 .hermes-pv-eye-btn:disabled{opacity:.62;cursor:default}
 .hermes-pv-eye-btn:focus-visible{outline:2px solid var(--ui-accent);outline-offset:2px}
 .hermes-pv-eye-btn.is-live{background:linear-gradient(180deg,color-mix(in srgb,var(--ui-accent) 32%,transparent),color-mix(in srgb,var(--ui-accent) 11%,transparent))!important;box-shadow:inset 0 1px 0 color-mix(in srgb,var(--ui-text-primary) 11%,transparent),inset 0 0 0 1px color-mix(in srgb,var(--ui-accent) 50%,transparent),0 0 18px -4px color-mix(in srgb,var(--ui-accent) 70%,transparent)}
-.hermes-pv-eye-btn-icon{display:inline-flex;align-items:center;justify-content:center;width:15px;height:15px;flex:0 0 auto}
-.hermes-pv-eye-btn .codicon{font-size:0.9375rem!important;line-height:1!important;color:var(--ui-accent)!important}
-.hermes-pv-eye-btn-label{display:inline-block}
+.hermes-pv-eye-art{position:absolute;inset:0;pointer-events:none;overflow:hidden;border-radius:inherit}
+.hermes-pv-eye-ring{position:absolute;left:50%;top:50%;width:2rem;height:2rem;border-radius:50%;border:1.5px solid color-mix(in srgb,var(--ui-accent) 36%,transparent);background:transparent;transform:translate(-50%,-50%);transition:border-color .18s ease}
+.hermes-pv-eye-iris{position:absolute;left:50%;top:50%;width:0.8125rem;height:0.8125rem;border-radius:50%;background:color-mix(in srgb,var(--ui-accent) 24%,transparent);box-shadow:0 0 0 1px color-mix(in srgb,var(--ui-accent) 18%,transparent);transform:translate(-50%,-50%);transition:background .18s ease,box-shadow .18s ease}
+.hermes-pv-eye-btn:hover:not(:disabled) .hermes-pv-eye-ring{border-color:color-mix(in srgb,var(--ui-accent) 62%,transparent)}
+.hermes-pv-eye-btn:hover:not(:disabled) .hermes-pv-eye-iris{background:color-mix(in srgb,var(--ui-accent) 40%,transparent)}
+.hermes-pv-eye-btn.is-live .hermes-pv-eye-ring{border-color:color-mix(in srgb,var(--ui-accent) 62%,transparent)}
+.hermes-pv-eye-btn.is-live .hermes-pv-eye-iris{background:color-mix(in srgb,var(--ui-accent) 46%,transparent);box-shadow:0 0 8px 0 color-mix(in srgb,var(--ui-accent) 50%,transparent)}
+.hermes-pv-eye-btn-label{position:relative;z-index:1;display:inline-block}
+.hermes-pv-eye-busy{position:relative;z-index:1;display:inline-flex;align-items:center;justify-content:center}
 .hermes-pv-subrow{display:flex;justify-content:center}
 .hermes-pv-blink-input{width:10.75rem;height:1.5rem;margin:0;padding:0 8px;border:1px solid var(--ui-stroke-secondary);border-radius:8px!important;background:color-mix(in srgb,var(--ui-text-primary) 4%,transparent)!important;color:var(--ui-text-primary)!important;font-family:inherit;font-size:0.75rem;line-height:1;outline:none;box-shadow:none;appearance:none;-webkit-appearance:none}
 .hermes-pv-blink-input::placeholder{color:var(--ui-text-quaternary)}

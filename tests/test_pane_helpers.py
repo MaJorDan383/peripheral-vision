@@ -333,13 +333,33 @@ def test_the_source_button_is_a_centered_eye_shaped_oval() -> None:
     assert "min-width:11.25rem" in eye_rule and "height:2.25rem" in eye_rule
     assert "gap:7px" in eye_rule
     assert "align-items:center;justify-content:center" in eye_rule
-    # Markup: plain button with eye icon + label, centered wrapper, Stop on its own row below.
+    # Markup: plain button with a centered eye drawing behind the label (no icon glyph),
+    # centered wrapper, Stop on its own row below.
     assert "className: 'hermes-pv-choose-row'," in pane
     assert "className: `hermes-pv-eye-btn${running ? ' is-live' : ''}`," in pane
-    assert "children: busy ? jsx(GlyphSpinner, {}) : jsx(Codicon, { name: 'eye' })" in pane
-    assert "children: running ? 'Change source…' : 'Choose source…'" in pane
-    assert "className: 'rounded-full px-3.5'" not in pane, "the old pill Button is replaced"
+    button_block = pane[pane.index("className: 'hermes-pv-choose-row',"):pane.index("className: 'hermes-pv-subrow',")]
+    assert "Codicon" not in button_block, "no eye icon glyph in the source button"
+    assert "hermes-pv-eye-btn-icon" not in pane, "the old icon span is gone"
+    assert "className: 'hermes-pv-eye-art'," in button_block
+    assert "jsx('span', { className: 'hermes-pv-eye-ring' })" in button_block
+    assert "jsx('span', { className: 'hermes-pv-eye-iris' })" in button_block
+    assert "className: 'hermes-pv-eye-btn-label'," in button_block
+    assert "className: 'hermes-pv-eye-busy'," in button_block
+    assert "children: running ? 'Change source…' : 'Choose source…'" in button_block
     assert "children: 'Stop'" in pane
+    # Drawn eye: an outer circle (ring outline) and a smaller iris circle concentric at the
+    # button's center, behind the z-index-1 label.
+    assert ".hermes-pv-eye-art{position:absolute;inset:0;pointer-events:none;overflow:hidden;border-radius:inherit}" in pane
+    ring_line = next(line for line in pane.splitlines() if line.startswith(".hermes-pv-eye-ring{"))
+    assert "left:50%;top:50%" in ring_line and "border-radius:50%" in ring_line
+    assert "width:2rem;height:2rem" in ring_line and "border:1.5px solid color-mix(in srgb,var(--ui-accent)" in ring_line
+    iris_line = next(line for line in pane.splitlines() if line.startswith(".hermes-pv-eye-iris{"))
+    assert "left:50%;top:50%" in iris_line and "border-radius:50%" in iris_line
+    assert "width:0.8125rem;height:0.8125rem" in iris_line
+    assert "background:color-mix(in srgb,var(--ui-accent)" in iris_line
+    assert "transform:translate(-50%,-50%)" in ring_line and "transform:translate(-50%,-50%)" in iris_line
+    assert ".hermes-pv-eye-btn-label{position:relative;z-index:1;display:inline-block}" in pane
+    assert ".hermes-pv-eye-btn .codicon" not in pane, "no icon styling left on the button"
 
 
 def test_composer_snapshot_menus_show_the_pane_picker_previews() -> None:
