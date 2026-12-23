@@ -3,6 +3,28 @@
 All notable changes to this plugin. Nothing before the first public release was published, so
 `1.0.0` covers the whole plugin as shipped.
 
+## [2.7.1] - 2026-12-23
+
+### Changed
+- **Stop is now a real button in the sidebar while a watch runs.** Replaced the SDK ghost
+  Button (which read as plain text) with a plugin-styled pill: plain `<button>` with
+  `.hermes-pv-stop-btn` — 1 px stroke, 7 % text fill, `999px` radius, `min-width:5.25rem`,
+  hover accent tint, active press, focus ring — plus a 7 px stop-square glyph before `Stop`,
+  centered in `.hermes-pv-subrow` directly under the eye-shaped source button; tooltip/aria
+  "Stop watching…".
+- **A stopped watch closes the preview and the historical descriptions box.** The big preview
+  image is now gated on `running` (`running && gateOpen && preview.data.ok`) so the cached
+  `/preview` frame no longer lingers under a stopped watch; the readings-history box renders
+  only while running — the last run's `recent` entries are hidden and the empty "no
+  descriptions yet" panel is gone.
+
+### Tests
+- `tests/test_pane_helpers.py` + harness `pane.mjs`: new
+  `test_stop_is_a_real_button_and_stopping_closes_preview_and_history` asserts the Stop button
+  markup/CSS, absence of the old ghost `Button`, the running-gated `shot`, the running-gated
+  descriptions box, and no "no descriptions yet" fallback. `pane.mjs` 47/47; full suite green;
+  ruff clean; `hermes plugins validate` passed; JS OK; rendered dark/light pane mockup checked.
+
 ## [2.7.0] - 2026-12-23
 
 ### Changed — a sleek scope popup replaces the Capture Control mode gate

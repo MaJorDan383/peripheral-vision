@@ -404,6 +404,33 @@ def test_the_source_button_is_a_centered_eye_shaped_oval() -> None:
     assert ".hermes-pv-eye-btn .codicon" not in pane, "no icon styling left on the button"
 
 
+def test_stop_is_a_real_button_and_stopping_closes_preview_and_history() -> None:
+    """Stop is a pill button with border/fill and a stop glyph (not text), and a stopped watch
+    closes both the live preview (the cached /preview frame used to linger) and the readings
+    history box (/status keeps the last run's recent entries)."""
+    pane = PANE.read_text(encoding="utf-8")
+    assert "className: 'hermes-pv-stop-btn'," in pane
+    assert "jsx('span', { className: 'hermes-pv-stop-glyph', 'aria-hidden': true })" in pane
+    assert "jsx('span', { children: 'Stop' })" in pane
+    stop_rule = next(
+        line for line in pane.splitlines() if line.startswith(".hermes-pv-stop-btn{")
+    )
+    assert "min-width:5.25rem" in stop_rule and "height:1.9rem" in stop_rule
+    assert "border:1px solid var(--ui-stroke-secondary)" in stop_rule
+    assert "border-radius:999px!important" in stop_rule
+    assert "background:color-mix(in srgb,var(--ui-text-primary) 7%,transparent)!important" in stop_rule
+    assert ".hermes-pv-stop-btn:hover:not(:disabled){" in pane
+    assert ".hermes-pv-stop-btn:focus-visible{" in pane
+    assert ".hermes-pv-stop-glyph{" in pane
+    assert "jsx(Button, {" not in pane[pane.index("className: 'hermes-pv-subrow'") : pane.index("className: 'hermes-pv-subrow'") + 400]
+    # Preview + history are running-only now.
+    assert "const shot =\n    running && gateOpen && preview.data && preview.data.ok ? preview.data.data_url : null" in pane
+    assert "running\n        ? jsx('div', {\n            className:\n              'min-h-0 flex-1 overflow-y-auto" in pane
+    assert "children: running ? 'waiting for the first change…' : 'no descriptions yet'" not in pane
+    assert "children: 'waiting for the first change…'" in pane
+    assert "children: 'no descriptions yet'" not in pane
+
+
 def test_the_model_info_block_is_organized_into_separate_lines() -> None:
     """The "lists the model in use" text is no longer one run-on span with parentheticals:
     a 'Describing with' label, the model on its own indented line, the source note on its own

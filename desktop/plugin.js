@@ -1483,8 +1483,10 @@ function PeripheralVisionPane({ ctx }) {
   }, [intervalDraft, intervalShownMs, changeInterval])
 
   const recent = data.recent || []
+  // A stopped watch closes the live preview: the query is disabled when !running, but its
+  // cached /preview data would otherwise linger on screen as a stale frame.
   const shot =
-    gateOpen && preview.data && preview.data.ok ? preview.data.data_url : null
+    running && gateOpen && preview.data && preview.data.ok ? preview.data.data_url : null
 
   return jsxs('div', {
     className: 'flex h-full flex-col gap-2 p-3 text-sm',
@@ -1540,7 +1542,18 @@ function PeripheralVisionPane({ ctx }) {
       running
         ? jsx('div', {
             className: 'hermes-pv-subrow',
-            children: jsx(Button, { size: 'sm', variant: 'ghost', disabled: busy, onClick: stop, children: 'Stop' })
+            children: jsxs('button', {
+              type: 'button',
+              className: 'hermes-pv-stop-btn',
+              disabled: busy,
+              onClick: stop,
+              title: 'Stop watching this source',
+              'aria-label': 'Stop watching',
+              children: [
+                jsx('span', { className: 'hermes-pv-stop-glyph', 'aria-hidden': true }),
+                jsx('span', { children: 'Stop' })
+              ]
+            })
           })
         : null,
 
@@ -1735,34 +1748,40 @@ function PeripheralVisionPane({ ctx }) {
           })
         : null,
 
-      jsx('div', {
-        className: 'min-h-0 flex-1 overflow-y-auto rounded border border-(--ui-stroke-secondary) p-2 text-xs',
-        children:
-          recent.length > 0
-            ? jsx('div', {
-                className: 'flex flex-col gap-2',
-                children: recent.map((entry, index) =>
-                  jsxs(
-                    'div',
-                    {
-                      className: 'flex flex-col gap-0.5',
-                      children: [
-                        jsx('span', {
-                          className: 'text-(--ui-text-quaternary)',
-                          children: entry.iso || ''
-                        }),
-                        jsx('span', { children: entry.description })
-                      ]
-                    },
-                    `${entry.ts}-${index}`
-                  )
-                )
-              })
-            : jsx('span', {
-                className: 'text-(--ui-text-quaternary)',
-                children: running ? 'waiting for the first change…' : 'no descriptions yet'
-              })
-      }),
+      // A stopped watch closes the readings history too — /status keeps the last run's recent
+      // entries, and showing them (or an "no descriptions yet" box) under a stopped watch read
+      // as a live panel with nothing in it. The box exists only while the watch runs.
+      running
+        ? jsx('div', {
+            className:
+              'min-h-0 flex-1 overflow-y-auto rounded border border-(--ui-stroke-secondary) p-2 text-xs',
+            children:
+              recent.length > 0
+                ? jsx('div', {
+                    className: 'flex flex-col gap-2',
+                    children: recent.map((entry, index) =>
+                      jsxs(
+                        'div',
+                        {
+                          className: 'flex flex-col gap-0.5',
+                          children: [
+                            jsx('span', {
+                              className: 'text-(--ui-text-quaternary)',
+                              children: entry.iso || ''
+                            }),
+                            jsx('span', { children: entry.description })
+                          ]
+                        },
+                        `${entry.ts}-${index}`
+                      )
+                    )
+                  })
+                : jsx('span', {
+                    className: 'text-(--ui-text-quaternary)',
+                    children: 'waiting for the first change…'
+                  })
+          })
+        : null,
 
       jsx(Dialog, {
         open: pickerOpen,
@@ -1955,6 +1974,12 @@ const CHIP_CSS = `
 .hermes-pv-eye-btn-label{position:relative;z-index:1;display:inline-block}
 .hermes-pv-eye-busy{position:relative;z-index:1;display:inline-flex;align-items:center;justify-content:center}
 .hermes-pv-subrow{display:flex;justify-content:center}
+.hermes-pv-stop-btn{display:inline-flex;align-items:center;justify-content:center;gap:7px;height:1.9rem;min-width:5.25rem;margin:0;padding:0 1.1rem;border:1px solid var(--ui-stroke-secondary);border-radius:999px!important;background:color-mix(in srgb,var(--ui-text-primary) 7%,transparent)!important;color:var(--ui-text-primary)!important;font-family:inherit;font-size:0.75rem!important;font-weight:600!important;letter-spacing:.03em;line-height:1!important;white-space:nowrap;cursor:pointer;appearance:none;-webkit-appearance:none;box-shadow:inset 0 1px 0 color-mix(in srgb,var(--ui-text-primary) 8%,transparent),0 1px 2px rgb(0 0 0/.18);transition:background .16s ease,border-color .16s ease,transform .12s ease,box-shadow .16s ease}
+.hermes-pv-stop-btn:hover:not(:disabled){border-color:color-mix(in srgb,var(--ui-accent) 46%,transparent);background:color-mix(in srgb,var(--ui-accent) 12%,transparent)!important;box-shadow:inset 0 1px 0 color-mix(in srgb,var(--ui-text-primary) 8%,transparent),0 2px 8px -4px color-mix(in srgb,var(--ui-accent) 55%,transparent)}
+.hermes-pv-stop-btn:active:not(:disabled){transform:translateY(1px)}
+.hermes-pv-stop-btn:disabled{opacity:.6;cursor:default}
+.hermes-pv-stop-btn:focus-visible{outline:2px solid var(--ui-accent);outline-offset:2px}
+.hermes-pv-stop-glyph{display:inline-block;width:7px;height:7px;flex:0 0 auto;border-radius:1.5px;background:currentColor;opacity:.85}
 .hermes-pv-blink-input{width:8rem;height:1.5rem;margin:0;padding:0 8px;border:1px solid var(--ui-stroke-secondary);border-radius:8px!important;background:color-mix(in srgb,var(--ui-text-primary) 4%,transparent)!important;color:var(--ui-text-primary)!important;font-family:inherit;font-size:0.75rem;line-height:1;outline:none;box-shadow:none;appearance:none;-webkit-appearance:none}
 .hermes-pv-blink-input::placeholder{color:var(--ui-text-quaternary)}
 .hermes-pv-blink-input:focus{border-color:color-mix(in srgb,var(--ui-accent) 55%,transparent);box-shadow:0 0 0 2px color-mix(in srgb,var(--ui-accent) 22%,transparent)}
