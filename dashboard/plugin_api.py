@@ -144,17 +144,23 @@ STATUS_HEARTBEAT_MAX_AGE_S = 120.0
 # so the copies move together and a test guards they cannot drift apart.
 INJECT_MODE_PATH = STATE_DIR / "inject_mode"
 INJECT_MODE_ENV = "PV_VISION_INJECT_MODE"
-INJECT_MODES = ("always", "on_change", "on_mention", "tool_only")
+INJECT_MODES = ("always", "on_change", "on_mention")
 DEFAULT_INJECT_MODE = "on_mention"
 
-# ── Capture control: who may capture (User | Model) ─────────────────────────
-# The composer's Capture control capsule (User / Model) writes this file through
-# POST /model_snapshots; the agent-half snapshot tool (__init__.py::snapshot_tool) reads it
-# and refuses while it says off (User). Default: User — the snapshot ability is handed to
-# the model only when the user picks Model.
-# Kept equal to __init__.MODEL_SNAPSHOTS_FILE; the two halves must not import each other.
+# ── Capture control: who may capture (User | Model), and the model's source scope ──
+# The composer's Capture control capsule (User / Model) writes these files through
+# POST /model_snapshots; the agent-half snapshot tool (__init__.py::snapshot_tool) reads them
+# and refuses while Capture control says off (User). Default: User — the snapshot ability is
+# handed to the model only when the user picks Model in the composer, and picking Model opens
+# the scope popup whose toggle (Any Source / Chosen Source) writes the scope file.
+# Kept equal to __init__.MODEL_SNAPSHOTS_FILE / MODEL_SCOPE_FILE; the two halves must not
+# import each other.
 MODEL_SNAPSHOTS_FILE = "model_snapshots"
 MODEL_SNAPSHOTS_PATH = STATE_DIR / MODEL_SNAPSHOTS_FILE
+MODEL_SCOPE_FILE = "model_scope"
+MODEL_SCOPE_PATH = STATE_DIR / MODEL_SCOPE_FILE
+MODEL_SCOPES = ("any", "chosen")
+DEFAULT_MODEL_SCOPE = "any"
 
 LOG_KEEP = 400  # ring buffer size for descriptions
 
@@ -1088,9 +1094,21 @@ def _model_snapshots_enabled() -> bool:
     return raw.strip().lower() in ("on", "1", "true", "yes")
 
 
-def _model_snapshots_state() -> dict[str, bool]:
-    """What /status publishes for Capture control (enabled = Model holds the ability)."""
-    return {"enabled": _model_snapshots_enabled()}
+def _model_scope() -> str:
+    """Which sources the model may reach while Capture control is Model.
+
+    ``any`` (the default, also when the file is absent or unreadable) — any listed source;
+    ``chosen`` — only the source currently chosen in the pane, with a running watch."""
+    try:
+        raw = MODEL_SCOPE_PATH.read_text(encoding="utf-8").strip().lower()
+    except OSError:
+        return DEFAULT_MODEL_SCOPE
+    return "chosen" if raw == "chosen" else DEFAULT_MODEL_SCOPE
+
+
+def _model_snapshots_state() -> dict[str, Any]:
+    """What /status publishes for Capture control: enabled (Model holds it) + source scope."""
+    return {"enabled": _model_snapshots_enabled(), "scope": _model_scope()}
 
 
 def _save_model_snapshots(enabled: bool) -> None:
@@ -1098,6 +1116,11 @@ def _save_model_snapshots(enabled: bool) -> None:
     every tool call). Both states are written — an explicit User is a decision the user can
     see, not the absence of one."""
     _write_text_atomic(MODEL_SNAPSHOTS_PATH, "on\n" if enabled else "off\n")
+
+
+def _save_model_scope(scope: str) -> None:
+    """Persist the scope chosen in the popup (one-line text, atomic swap)."""
+    _write_text_atomic(MODEL_SCOPE_PATH, ("chosen" if scope == "chosen" else "any") + "\n")
 
 
 # How often the watch checks for changes. The pane's pick persists in this file (plain
@@ -2920,18 +2943,28 @@ async def post_inject_mode(payload: dict[str, Any] = Body(default={})) -> dict[s
 
 @router.post("/model_snapshots")
 async def post_model_snapshots(payload: dict[str, Any] = Body(default={})) -> dict[str, Any]:
-    """Capture control: switch the snapshot ability between User and Model.
+    """Capture control: switch the snapshot ability between User and Model, and set scope.
 
     The composer's Capture control capsule (User / Model) posts here — Model is
-    ``{"enabled": true}``; the agent-half tool reads the file and refuses while it says User.
-    ``enabled`` must be a real boolean: anything else is a refusal, not a truthy guess (a
-    typo must never hand the ability over).
+    ``{"enabled": true}`` and the popup that opens on selecting Model sends the scope toggle
+    too: ``{"enabled": true, "scope": "any" | "chosen"}``. The agent-half tool reads the files
+    and refuses while they say User; the scope limits what it may list/snapshot. ``enabled``
+    must be a real boolean and ``scope`` must be one of MODEL_SCOPES: anything else is a
+    refusal, not a truthy guess (a typo must never hand the ability over).
     """
     enabled = payload.get("enabled")
     if not isinstance(enabled, bool):
         return {"ok": False, "error": "enabled (true or false) is required"}
+    scope_raw = payload.get("scope")
+    scope = None
+    if scope_raw is not None:
+        scope = str(scope_raw).strip().lower()
+        if scope not in MODEL_SCOPES:
+            return {"ok": False, "error": f"scope must be one of {', '.join(MODEL_SCOPES)}"}
     try:
         _save_model_snapshots(enabled)
+        if scope is not None:
+            _save_model_scope(scope)
     except OSError as exc:
         return {"ok": False, "error": f"could not persist Capture control: {exc}"}
     return {"ok": True, "model_snapshots": _model_snapshots_state()}

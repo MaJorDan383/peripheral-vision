@@ -235,7 +235,31 @@ def test_the_snapshot_tools_carry_capture_control() -> None:
     pane = PANE.read_text(encoding="utf-8")
 
     assert "const snapshotsState = (status.data || {}).model_snapshots" in pane
-    assert "ctx.rest('/model_snapshots', { method: 'POST', body: { enabled: next } })" in pane
+    assert "ctx.rest('/model_snapshots', { method: 'POST', body })" in pane
+    assert "const body = next ? { enabled: true, scope: nextScope || modelScope } : { enabled: false }" in pane
+    # The gate is a scope popup opened by Model: Any Source / Chosen Source toggle + confirm.
+    assert "const [scopeOpen, setScopeOpen] = useState(false)" in pane
+    assert "const [scopePick, setScopePick] = useState(null)" in pane
+    assert "const modelScope = snapshotsState && snapshotsState.scope === 'chosen' ? 'chosen' : 'any'" in pane
+    assert "const scopeChoice = scopePick || modelScope" in pane
+    assert "function ScopeOption({ value, label, detail, icon, selected, onPick }) {" in pane
+    assert "const pickModel = useCallback(() => {" in pane
+    assert "setScopePick(modelScope)\n    setScopeOpen(true)" in pane
+    assert "const pickUser = useCallback(() => {" in pane
+    assert "const confirmScope = useCallback(() => {" in pane
+    assert "const cancelScope = useCallback(() => {" in pane
+    assert "className: 'hermes-pv-scope-dialog'," in pane
+    assert "children: modelSnapshotsOn ? 'Model capture scope' : 'Hand capture to the model?'" in pane
+    assert "Rides your turns stays on mention by default — the model only gets a frame when it asks for one, never an automatic stream. Choose what the model may reach:" in pane
+    assert "label: 'Any Source'" in pane and "label: 'Chosen Source'" in pane
+    assert "detail: 'The model may list and snapshot any display, window or camera — not just the watched one.'" in pane
+    assert "detail: 'The model may only snapshot the source currently chosen in the sidebar (a running watch is required).'" in pane
+    assert "icon: 'globe'" in pane and "icon: 'eye'" in pane
+    assert "children: modelSnapshotsOn ? 'Save scope' : 'Hand over to model'" in pane
+    assert "onClick: pickModel," in pane and "onClick: pickUser," in pane
+    assert "if (handoffPick !== null || !modelSnapshotsOn) return" in pane
+    assert ".hermes-pv-scope-opt.is-on{" in pane
+    assert ".hermes-pv-scope-opt-icon{display:inline-flex;align-items:center;justify-content:center;width:30px;height:30px" in pane
     # one capsule: label first, then divider, then the two buttons
     assert "className: 'hermes-pv-capture-switch',\n        role: 'group'" in pane
     assert "'aria-label': 'capture control — who may capture: user or model'" in pane
@@ -252,7 +276,9 @@ def test_the_snapshot_tools_carry_capture_control() -> None:
     assert "border-radius:8px" not in capture_label_line, "no separate rounded label box"
     # Plain <button> options (not the app's Button) with side classes for the capsule ends.
     assert "children: jsx('button', {" in pane
-    capture_block = pane[pane.index("// Capture control"):pane.index("// The live snapshot overlay")]
+    capture_block = pane[
+        pane.index("// Capture control") : pane.index("// The Model capture-scope popup")
+    ]
     assert "jsx(Button, {" not in capture_block, "the capture options are bare buttons now"
     assert "className: `hermes-pv-capture-opt is-user${modelSnapshotsOn ? '' : ' is-on'}`," in pane
     assert "className: `hermes-pv-capture-opt is-model${modelSnapshotsOn ? ' is-on' : ''}`," in pane
@@ -269,23 +295,25 @@ def test_the_snapshot_tools_carry_capture_control() -> None:
     assert ".hermes-pv-capture-opt.is-model{border-radius:0 999px 999px 0!important}" in pane
     assert "color:var(--ui-accent)!important;background:color-mix(in srgb,var(--ui-accent) 14%,transparent)!important;box-shadow:" in pane
     assert ".hermes-pv-capture-opt:focus-visible{outline:2px solid var(--ui-accent);outline-offset:-2px}" in pane
-    # Clicking the already-lit side, or clicking mid-flight, does not POST again.
-    assert "if (handoffPick !== null || next === modelSnapshotsOn) {" in pane
+    # Clicking User revokes immediately (and does nothing when already User); clicking Model
+    # opens the scope popup — it never POSTs until the popup is confirmed.
+    assert "if (handoffPick !== null) {" in pane
+    assert "if (next === modelSnapshotsOn && (next === false || nextScope === modelScope)) {" in pane
     assert "'Capture control: User — only your buttons can take snapshots" in pane
     assert "'Capture control: Model — hand the snapshot tool to the model" in pane
-    # The Capture control tooltips say the Model pick is double-gated and reaches ANY source.
-    assert "extra gate: it only works while Rides your turns is set to Capture Control" in pane
-    assert "then it may list and snapshot ANY display, window or camera, not just the watched source." in pane
-    assert "with both set it may snapshot ANY listed source, not just the watched one." in pane
-    # The injection-mode option + tooltips name Capture Control, the extra gate, and any source.
-    assert "{ value: 'tool_only', label: 'Capture Control' }" in pane
-    assert "label: 'never'" not in pane
-    assert "const INJECT_LABEL = Object.fromEntries(INJECT_MODES.map(option => [option.value, option.label]))" in pane
-    assert "the model may list and snapshot ANY source (any display, window or camera — not just the watched one)" in pane
-    assert "only while this option is picked here AND Capture control beside + is set to Model" in pane
-    assert "Two deliberate gates: a stray Model pick in the composer stays refused in every other mode" in pane
+    # The Model button tooltip says it defaults to on mention and opens the scope popup.
+    assert "Rides your turns defaults to on mention, so the model only sees a frame when it asks; clicking Model opens the source-scope popup (Any Source or Chosen Source)." in pane
+    assert "the snapshot tool is handed to the model, and Rides your turns defaults to on mention, so it only sees a frame when it asks." in pane
+    assert "(${modelScope === 'chosen' ? 'Chosen Source' : 'Any Source'})" in pane
+    # Capture Control is gone from Rides your turns: only the three ambient modes remain.
+    assert "{ value: 'tool_only', label: 'Capture Control' }" not in pane
+    assert "tool_only" not in pane
+    assert "label: 'Capture Control'" not in pane
+    assert "INJECT_LABEL" not in pane
     assert "or the model’s own snapshot-tool call" not in pane, "no model-sourced mention language left"
     assert "the model sees the screen only through its snapshot tool" not in pane
+    assert "only while this option is picked here AND Capture control beside + is set to Model" not in pane
+    assert "Two deliberate gates: a stray Model pick in the composer stays refused in every other mode" not in pane
 
 
 def test_the_blink_rate_is_a_typed_value_not_a_dropdown() -> None:
@@ -407,17 +435,15 @@ def test_the_model_info_block_is_organized_into_separate_lines() -> None:
     assert ".hermes-pv-info-value{padding-left:9px;font-weight:500;color:var(--ui-text-tertiary);overflow-wrap:anywhere}" in pane
     assert ".hermes-pv-info-note{padding-left:9px;color:var(--ui-text-quaternary);overflow-wrap:anywhere}" in pane
     assert ".hermes-pv-info-watch{display:inline-flex;align-items:center;gap:6px;padding-left:9px;font-weight:500;color:var(--ui-text-tertiary)}" in pane
-    # The sidebar communicates the model's capture gate + any-source access efficiently.
-    assert "const captureModeOn = injectMode === 'tool_only'" in pane
-    assert "const modelCaptureOn = Boolean(data.model_snapshots && data.model_snapshots.enabled)" in pane
-    assert "const injectModeLabel = INJECT_LABEL[injectMode] || injectMode" in pane
-    assert "jsx('span', { className: 'hermes-pv-info-label', children: 'Capture control' })" in pane
-    assert "? 'Model — any source'" in pane
-    assert "`Model — gated (Rides your turns is ${injectModeLabel})`" in pane
-    assert "'User — waiting for Model beside +'" in pane
-    assert "the model may list and snapshot ANY display, window or camera — not only the watched one" in pane
-    assert "extra gate: pick Capture Control under Rides your turns so the model may snapshot any source" in pane
-    assert "Capture Control mode is on; the model stays refused until Capture control beside + is set to Model" in pane
+    # The Capture control dialogue was removed from the sidebar (the scope popup explains it).
+    assert "const captureModeOn" not in pane
+    assert "const modelCaptureOn" not in pane
+    assert "const injectModeLabel" not in pane
+    assert "jsx('span', { className: 'hermes-pv-info-label', children: 'Capture control' })" not in pane
+    assert "Model — gated (Rides your turns is" not in pane
+    assert "User — waiting for Model beside +" not in pane
+    assert "extra gate: pick Capture Control under Rides your turns" not in pane
+    assert "Capture Control mode is on; the model stays refused" not in pane
 
 
 def test_preview_rows_load_lazily_near_the_viewport() -> None:

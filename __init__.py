@@ -20,16 +20,16 @@ Rules that keep this from being a nuisance:
   * inject only as often as the chosen mode asks for — picked live in the desktop
     pane, else ``PV_VISION_INJECT_MODE``; re-sending the same reading on every
     turn is the difference between ambient awareness and a tax on every request;
-  * in ``on_mention`` the mention is the user's own message pointing at the screen;
-  * the model may invoke the snapshot tool itself (``peripheral_vision_snapshot``) ONLY
-    under a DOUBLE gate: "Rides your turns" in the pane must be set to the Capture Control
-    mode (``tool_only``) AND Capture control beside the + button in the composer must be
-    Model (User is the default). Capture Control mode is strictly non-ambient — the model
-    receives a frame only as the result of its own snapshot request, and with the grant it
-    can list the plugin's sources and snapshot ANY listed source (display, window or
-    camera), not just the watched one. A stray Model pick in the composer while "Rides your
-    turns" is on any other mode is refused (an extra gate against accidents). A minimized
-    window is restored in the background without activation for that grab and minimized again;
+  * in ``on_mention`` (the default) the mention is the user's own message pointing at the
+    screen;
+  * the model may invoke the snapshot tool itself (``peripheral_vision_snapshot``) only while
+    Capture control beside the + button in the composer is set to Model (User is the default —
+    a grant, never a default). Choosing Model opens the composer's scope popup — **Any Source**
+    (the default: list and snapshot any listed display, window or camera, not just the watched
+    one) or **Chosen Source** (only the source currently chosen in the pane, with a running
+    watch). A frame reaches the model only as the result of its own snapshot call — never
+    ambient, whatever the sharing mode. A minimized window is restored in the background
+    without activation for that grab and minimized again;
   * cap the text (the docs' spill path truncates anyway) and never raise —
     a broken state file must never slow down or break a turn.
 """
@@ -64,13 +64,8 @@ MAX_DESCRIPTIONS = 3
 # --- injection modes -------------------------------------------------------------------------
 # always     : inject on every turn while fresh (the original behaviour)
 # on_change  : inject only when the reading differs from the last one sent in this session
-# on_mention : inject only when the user's own turn points at the screen
-# tool_only  : labeled "Capture Control" in the pane — never ambient; the double-gated model
-#              mode: the snapshot tool works only while this mode is picked here AND Capture
-#              control (composer) is Model. A stray composer Model pick with any other mode is
-#              refused — that is the extra gate against accidents.
-INJECT_MODES = ("always", "on_change", "on_mention", "tool_only")
-CAPTURE_CONTROL_MODE = "tool_only"
+# on_mention : inject only when the user's own turn points at the screen (the default)
+INJECT_MODES = ("always", "on_change", "on_mention")
 DEFAULT_INJECT_MODE = "on_mention"
 INJECT_MODE_ENV = "PV_VISION_INJECT_MODE"
 
@@ -84,12 +79,16 @@ INJECT_MODE_FILE = "inject_mode"
 # the rest of a long session.
 RECHARGE_SECONDS = 600.0
 
-# --- the model's snapshot hand-over ---------------------------------------------------------
-# The user hands the snapshot tool over to the model by picking Model in the composer's
-# Capture control capsule (dashboard/plugin_api.py POST /model_snapshots writes this file),
-# AND the pane's "Rides your turns" must be set to Capture Control (the double gate).
-# No file — or anything but a plain ON — means Capture control is on User: the tool refuses.
+# --- the model's snapshot hand-over and source scope ---------------------------------------
+# The composer's Capture control capsule (User / Model) writes MODEL_SNAPSHOTS_FILE
+# (POST /model_snapshots in the backend); selecting Model also opens the scope popup whose
+# pick (Any Source / Chosen Source) is written to MODEL_SCOPE_FILE. No file — or anything but
+# a plain ON — means Capture control is on User: the tool refuses. A missing scope file
+# means Any Source (the default, matching what the popup pre-selects).
 MODEL_SNAPSHOTS_FILE = "model_snapshots"
+MODEL_SCOPE_FILE = "model_scope"
+MODEL_SCOPE_ANY = "any"
+MODEL_SCOPE_CHOSEN = "chosen"
 SNAPSHOT_TOOL_NAME = "peripheral_vision_snapshot"
 
 # on_mention: the turn has to actually point at the screen. Deliberately narrow — a mode that
@@ -231,6 +230,19 @@ def model_snapshots_enabled() -> bool:
     return raw.strip().lower() in ("on", "1", "true", "yes")
 
 
+def model_scope() -> str:
+    """Which sources the model may reach while Capture control is Model.
+
+    ``"any"`` (the default when no scope file exists) — list and snapshot any listed source;
+    ``"chosen"`` — only the source chosen in the pane, with a running watch. The popup that
+    opens when the user picks Model writes the file via POST /model_snapshots."""
+    try:
+        raw = (_STATE_DIR / MODEL_SCOPE_FILE).read_text(encoding="utf-8").strip().lower()
+    except OSError:
+        return MODEL_SCOPE_ANY
+    return MODEL_SCOPE_CHOSEN if raw == MODEL_SCOPE_CHOSEN else MODEL_SCOPE_ANY
+
+
 def _claim_on_change(key: str, signature: str, now: float) -> bool:
     """True when this reading should be sent: it is new, or the last send is stale."""
     with _sent_lock:
@@ -291,7 +303,7 @@ def build_context(
     mode: Optional[str] = None,
 ) -> Optional[str]:
     """Return the injection text, or None when nothing should be injected."""
-    chosen = mode or inject_mode()
+    chosen = mode if mode in INJECT_MODES else inject_mode()
     status = _read_status()
     if not status or not _engine_running(status, _status_mtime()):
         return None
@@ -312,18 +324,6 @@ def build_context(
         if last:
             descriptions.append(last)
     if not descriptions:
-        return None
-
-    if chosen == CAPTURE_CONTROL_MODE:
-        # Nothing ambient by design ("Capture Control"). The model reaches the screen only
-        # through its own snapshot tool — and only while this mode is picked here AND
-        # Capture control is set to Model in the composer (the double gate).
-        _warn_once(
-            "tool_only",
-            "peripheral-vision: 'Rides your turns' is on Capture Control ('tool_only') — no "
-            "ambient screen context rides turns; the model sees the screen only via "
-            "peripheral_vision_snapshot while Capture control is set to Model",
-        )
         return None
 
     if chosen == "on_mention" and not _mentions_screen(user_message):
@@ -348,39 +348,42 @@ def build_context(
 
 
 # --- the model's snapshot tool --------------------------------------------------------------
-# A live-view tool the model can invoke itself, under the DOUBLE gate: the pane's "Rides your
-# turns" must be set to Capture Control AND Capture control in the composer must be Model
-# (User is the default — a grant, never a default). A stray Model pick in the composer with
-# any other mode is refused (the extra gate against accidents). With the grant the model can
-# LIST the plugin's sources and SNAPSHOT the watched source (default, needs a running watch)
-# or ANY listed source_id (display, window or camera — no watch needed). Capture Control mode
-# is strictly non-ambient: a frame reaches the model only as the result of its own snapshot
-# call. The capture backend is the same platform module the watch uses, imported lazily so
-# this half stays importable in a bare interpreter; minimized windows go through
-# capture.grab_highres (restored in the background without activation for the grab, then
-# minimized again).
+# A live-view tool the model can invoke itself while Capture control beside the + button in
+# the composer is Model (User is the default — a grant, never a default). Selecting Model
+# opens the scope popup; the scope it writes is enforced here: Any Source (default) -> LIST
+# the plugin's sources and SNAPSHOT the watched source (default, needs a running watch) or
+# ANY listed source_id (display, window or camera — no watch needed); Chosen Source -> only
+# the source chosen in the pane (listing returns just it; a running watch is required; other
+# ids are refused). No image is ever pushed ambiently: a frame reaches the model only as the
+# result of its own snapshot call. The capture backend is the same platform module the watch
+# uses, imported lazily so this half stays importable in a bare interpreter; minimized
+# windows go through capture.grab_highres (restored in the background without activation for
+# the grab, then minimized again).
 
 SNAPSHOT_TOOL_SCHEMA = {
     "name": SNAPSHOT_TOOL_NAME,
     "description": (
-        "Peripheral Vision live view — see the user's screen sources as native images. "
-        "DOUBLE-GATED: it works only while the user has BOTH set 'Rides your turns' to "
-        "Capture Control in the Peripheral Vision sidebar AND set Capture control to Model "
-        "beside the + button in the composer (two deliberate gates — Capture control=Model "
-        "alone is NOT enough; a refusal names which gate is missing). Capture Control mode "
-        "is strictly non-ambient: you receive an image only as the result of this tool's "
-        "action='snapshot' call, never pushed into a turn. "
+        "Peripheral Vision live view — see the user's screen sources as native images. Works "
+        "when Capture control beside the + button in the composer is set to Model (User, the "
+        "default, refuses both actions and names the gate). Picking Model opens a source-scope "
+        "popup whose choice is enforced here: **Any Source** (the default) lets you list and "
+        "snapshot any display, window or camera — ANY listed source, not just the watched one, "
+        "with no watch needed for an explicit source_id; **Chosen Source** restricts you to "
+        "the source currently chosen in the Peripheral Vision sidebar (action='list' returns "
+        "only that source, a running watch is required, and any other source_id is refused). "
+        "The sharing mode 'Rides your turns' stays on mention by default, so nothing is pushed "
+        "ambiently into turns — an image reaches you only as the result of your own "
+        "action='snapshot' call. "
         "\naction='snapshot' (the default) takes a fresh frame, returned at up to 1400 px on "
         "the long edge (PV_MODEL_SNAP_MAX_EDGE): with no source_id it captures the source the "
         "user is watching (a running watch is required); with a source_id from action='list' "
-        "it captures THAT display, application window or camera — ANY listed source, not just "
-        "the watched one, and no watch is needed. A minimized window is restored in the "
-        "background without activation for the grab and minimized again; background windows "
-        "are captured at their own full size, not from a preview. Optionally crop with rect "
-        "(fractions 0..1, x/y from the top-left) to zoom into a region at native detail."
-        "\naction='list' returns the capturable sources (id, kind, label, size; windows also "
-        "exe/minimized/foreground; the watched one is marked) without capturing anything — "
-        "call it first when the user names a window or you need something other than the "
+        "it captures THAT source (Any Source scope only). A minimized window is restored in "
+        "the background without activation for the grab and minimized again; background "
+        "windows are captured at their own full size, not from a preview. Optionally crop "
+        "with rect (fractions 0..1, x/y from the top-left) to zoom into a region at native "
+        "detail.\naction='list' returns the capturable sources (id, kind, label, size; windows "
+        "also exe/minimized/foreground; the watched one is marked) without capturing anything "
+        "— call it first when the user names a window or you need something other than the "
         "watched source."
     ),
     "parameters": {
@@ -595,12 +598,52 @@ def _tool_camera_quiet(target: dict[str, Any]) -> bool:
         return False
 
 
-def _snapshot_list_result() -> str:
+def _snapshot_list_result(scope: str = MODEL_SCOPE_ANY) -> str:
     """action='list' reply: the capturable sources as slim JSON, the watched one marked.
 
-    Same enumeration the pane's picker uses; quiet (virtual) cameras stay hidden like they do
-    in the picker (their count is reported as cameras_hidden). Window titles/executables are
-    metadata; no pixels are captured and no model mention is recorded by a list call."""
+    Any Source scope returns the same enumeration the pane's picker uses; quiet (virtual)
+    cameras stay hidden like they do in the picker (their count is reported as cameras_hidden).
+    Chosen Source scope returns ONLY the source currently chosen in the pane — no enumeration,
+    no other titles/executables — and no pixels are captured by either scope's list call."""
+    status = _read_status()
+    live = bool(status and _engine_running(status, _status_mtime()))
+    watched_raw = (status or {}).get("monitor") or (status or {}).get("source") or {}
+    watched = watched_raw if isinstance(watched_raw, dict) else {}
+    watched_id = str(watched.get("id") or "")
+    if scope == MODEL_SCOPE_CHOSEN:
+        rows: list[dict[str, Any]] = []
+        if watched_id:
+            rec: dict[str, Any] = {"id": watched_id, "kind": str(watched.get("kind") or "monitor")}
+            label = watched.get("label") or watched.get("title")
+            if label:
+                rec["label"] = str(label)[:160]
+            for dim in ("width", "height"):
+                if isinstance(watched.get(dim), int):
+                    rec[dim] = int(watched[dim])
+            rec["watched"] = True
+            rows.append(rec)
+        return json.dumps(
+            {
+                "ok": True,
+                "count": len(rows),
+                "sources": rows,
+                "scope": MODEL_SCOPE_CHOSEN,
+                "watch_running": live,
+                "watched_source_id": watched_id or None,
+                "note": (
+                    "Capture scope is Chosen Source — only the source chosen in the Peripheral "
+                    "Vision sidebar is offered; call action='snapshot' with no source_id to "
+                    "capture it (a running watch is required). Ask the user to switch the scope "
+                    "to Any Source in the Capture control popup if other sources are needed."
+                    if rows
+                    else "Capture scope is Chosen Source, but no source is chosen in the "
+                    "sidebar yet — ask the user to pick and watch a source in the Peripheral "
+                    "Vision pane (or switch the scope to Any Source in the Capture control "
+                    "popup)."
+                ),
+            },
+            ensure_ascii=False,
+        )
     try:
         sources = _tool_list_sources()
     except Exception as exc:
@@ -608,10 +651,6 @@ def _snapshot_list_result() -> str:
             f"could not list the capture sources: {type(exc).__name__}: {exc}"[:300],
             list_failed=True,
         )
-    status = _read_status()
-    live = bool(status and _engine_running(status, _status_mtime()))
-    watched = (status or {}).get("monitor") or (status or {}).get("source") or {}
-    watched_id = str(watched.get("id") or "") if isinstance(watched, dict) else ""
     rows: list[dict[str, Any]] = []
     for key, kind in (("monitors", "monitor"), ("windows", "window")):
         for row in sources.get(key) or []:
@@ -657,11 +696,13 @@ def _snapshot_list_result() -> str:
         "ok": True,
         "count": len(rows),
         "sources": rows,
+        "scope": MODEL_SCOPE_ANY,
         "watch_running": live,
         "watched_source_id": watched_id or None,
         "note": (
-            "action='snapshot' with a source_id from this list captures that display, window "
-            "or camera; omit source_id to capture the watched source."
+            "Capture scope is Any Source — action='snapshot' with a source_id from this list "
+            "captures that display, window or camera (no watch needed); omit source_id to "
+            "capture the watched source."
         ),
     }
     if hidden:
@@ -670,40 +711,30 @@ def _snapshot_list_result() -> str:
 
 
 def snapshot_tool(args: Any = None, session_id: str = "", **_: Any) -> Any:
-    """The model-facing Peripheral Vision tool: list sources or snapshot one — double-gated.
+    """The model-facing Peripheral Vision tool: list sources or snapshot one.
 
-    It works only when the pane's "Rides your turns" is set to Capture Control (``tool_only``)
-    AND the user's Capture control (composer) is Model — User (the default) refuses both
-    actions, and a stray Model pick in the composer refuses while the mode is anything else.
-    ``action='list'`` enumerates sources (metadata only, no pixels); ``action='snapshot'``
-    captures the watched source (no source_id; needs a running watch) or ANY listed
-    ``source_id`` (no watch needed). Capture Control mode is strictly non-ambient. Refusals
-    are plain ``{error}`` JSON that say which gate is missing (``needs_handover`` for the
-    composer toggle, ``needs_mode`` for the sidebar mode)."""
+    Permission is the user's Capture control setting: it works only while Capture control
+    beside the + button in the composer is set to Model (User, the default, refuses with
+    ``needs_handover``). Choosing Model opens the scope popup, and the chosen scope is
+    enforced: Any Source (default) allows ``action='list'`` and ``action='snapshot'`` on any
+    listed source (no watch needed for an explicit source_id); Chosen Source allows only the
+    source chosen in the pane — listing returns that source only, and a running watch is
+    required. The sharing mode ("Rides your turns", default on mention) never pushes an image:
+    a frame reaches the model only as the result of its own snapshot call."""
     payload = args if isinstance(args, dict) else {}
     if not model_snapshots_enabled():
         return _tool_error(
             "Capture control is set to User: the user has not handed the screen ability to the "
             "model. Ask them to switch Capture control to Model beside the + button in the "
-            "composer, then call this tool again.",
+            "composer and choose a source scope in the popup, then call this tool again.",
             needs_handover=True,
         )
-    mode = inject_mode()
-    if mode != CAPTURE_CONTROL_MODE:
-        return _tool_error(
-            "Capture is double-gated: 'Rides your turns' in the Peripheral Vision sidebar is "
-            f"set to {mode!r}, not 'Capture Control'. Capture control in the composer says "
-            "Model, but the snapshot tool only works while 'Rides your turns' is ALSO set to "
-            "Capture Control (the extra gate against an accidental Model pick). Ask the user "
-            "to pick 'Capture Control' in the Peripheral Vision pane and call this tool again.",
-            needs_mode=True,
-            mode=mode,
-        )
+    scope = model_scope()
     action = str(payload.get("action") or "snapshot").strip().lower()
     if action not in ("snapshot", "list"):
         return _tool_error("action must be 'snapshot' (the default) or 'list'")
     if action == "list":
-        return _snapshot_list_result()
+        return _snapshot_list_result(scope)
 
     rect, rect_error = _parse_rect(payload.get("rect"))
     if rect_error:
@@ -716,7 +747,48 @@ def snapshot_tool(args: Any = None, session_id: str = "", **_: Any) -> Any:
     watched_id = str(watched.get("id") or "")
 
     source_id = str(payload.get("source_id") or "").strip()
-    if source_id:
+    if scope == MODEL_SCOPE_CHOSEN:
+        # Chosen Source: only the sidebar's chosen/watched source is in scope, and it needs a
+        # running watch — no enumeration or other sources are reachable.
+        if not status or not live:
+            return _tool_error(
+                "Capture scope is Chosen Source: no Peripheral Vision watch is running — ask "
+                "the user to pick a source and start watching in the Peripheral Vision pane "
+                "(or switch the scope to Any Source in the Capture control popup).",
+                needs_watch=True,
+                scope=scope,
+            )
+        if not watched_id:
+            return _tool_error(
+                "Capture scope is Chosen Source but the Peripheral Vision status names no "
+                "chosen source — ask the user to pick one in the pane (or switch the scope "
+                "to Any Source in the Capture control popup).",
+                needs_source=True,
+                scope=scope,
+            )
+        if source_id:
+            target = _tool_source_from_id(source_id)
+            if target is None:
+                return _tool_error(
+                    f"unknown source_id {source_id!r} — with Chosen Source scope ask the user "
+                    "to switch the scope to Any Source in the Capture control popup to list "
+                    "sources, or omit source_id to capture the chosen source.",
+                    needs_source=True,
+                    scope=scope,
+                )
+            if str(target.get("id") or "") != watched_id:
+                return _tool_error(
+                    f"Capture scope is Chosen Source: source_id {source_id!r} is outside the "
+                    f"scope — only the source chosen in the sidebar ({watched_id}) may be "
+                    "snapshotted. Ask the user to switch the scope to Any Source in the "
+                    "Capture control popup to reach other sources.",
+                    not_in_scope=True,
+                    scope=scope,
+                    chosen_source_id=watched_id,
+                )
+        target = watched
+        watched_target = True
+    elif source_id:
         target = _tool_source_from_id(source_id)
         if target is None:
             return _tool_error(
@@ -826,6 +898,7 @@ def snapshot_tool(args: Any = None, session_id: str = "", **_: Any) -> Any:
             "width": out_w,
             "height": out_h,
             "rect": rect,
+            "scope": scope,
             "needs_handover": False,
         },
     }

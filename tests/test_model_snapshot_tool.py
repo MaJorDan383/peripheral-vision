@@ -1,10 +1,10 @@
-"""The model's own snapshot tool: double gate, capture result, no ambient push.
+"""The model's own snapshot tool: Capture control = Model + a source scope, no ambient push.
 
-The tool is the snapshot ability handed to the model: it works only while the pane's
-"Rides your turns" is Capture Control (mode tool_only) AND the user's Capture control
-(POST /model_snapshots in the backend) is Model. A stray composer Model pick in any other
-mode is refused — the extra gate against accidents. With both set it can list sources and
-snapshot any of them; Capture Control mode never pushes ambient content.
+The tool is the snapshot ability handed to the model: it works while Capture control
+(POST /model_snapshots in the backend) is Model. Selecting Model opens the composer's scope
+popup — Any Source (default: list & snapshot any listed source) or Chosen Source (only the
+source chosen in the pane, with a running watch) — and the chosen scope is enforced. Nothing
+ambient is ever pushed: a frame reaches the model only as the result of its own call.
 
 No camera, no real capture: _model_snapshot_capture is replaced with a PIL fixture.
 """
@@ -42,6 +42,7 @@ def state(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     monkeypatch.setattr(cv, "_STATUS", tmp_path / "status.json")
     monkeypatch.setattr(cv, "_STOP_REQUEST", tmp_path / "stop_request")
     monkeypatch.setattr(api, "MODEL_SNAPSHOTS_PATH", tmp_path / "model_snapshots")
+    monkeypatch.setattr(api, "MODEL_SCOPE_PATH", tmp_path / "model_scope")
     monkeypatch.delenv(cv.INJECT_MODE_ENV, raising=False)
     cv.reset_injection_state()
     return tmp_path
@@ -64,17 +65,16 @@ def _write_status(state: Path, payload: object) -> None:
     (state / "status.json").write_text(json.dumps(payload), encoding="utf-8")
 
 
-def _set_mode(state: Path, mode: str) -> None:
-    """The pane's "Rides your turns" pick (state file) — tool_only is Capture Control."""
-    (state / "inject_mode").write_text(mode + "\n", encoding="utf-8")
+def _write_scope(state: Path, scope: str) -> None:
+    """The scope popup's pick (state file): any | chosen."""
+    (state / "model_scope").write_text(scope + "\n", encoding="utf-8")
 
 
-def _hand_over(state: Path, on: bool = True, mode: str = "tool_only") -> None:
-    """Capture control = Model plus the matching mode (Capture Control by default — the two
-    gates). Pass another mode to exercise the extra gate."""
+def _hand_over(state: Path, on: bool = True, scope: str | None = None) -> None:
+    """Capture control = Model; optionally write the popup's scope (missing = default any)."""
     (state / "model_snapshots").write_text("on\n" if on else "off\n", encoding="utf-8")
-    if on:
-        _set_mode(state, mode)
+    if scope:
+        _write_scope(state, scope)
 
 
 def _error_of(result: object) -> dict:
@@ -105,6 +105,8 @@ def fake_capture(monkeypatch: pytest.MonkeyPatch):
 
 def test_the_two_halves_agree_on_the_handover_file() -> None:
     assert api.MODEL_SNAPSHOTS_FILE == cv.MODEL_SNAPSHOTS_FILE == "model_snapshots"
+    assert api.MODEL_SCOPE_FILE == cv.MODEL_SCOPE_FILE == "model_scope"
+    assert api.MODEL_SCOPES == ("any", "chosen")
     assert cv.SNAPSHOT_TOOL_NAME == "peripheral_vision_snapshot"
 
 
@@ -123,10 +125,19 @@ def test_the_backend_toggle_hands_the_ability_over(state: Path, fake_capture) ->
     """POST /model_snapshots is what the composer toggles; the agent half reads the same file."""
     result = asyncio.run(api.post_model_snapshots({"enabled": True}))
     assert result["ok"] is True
-    assert result["model_snapshots"] == {"enabled": True}
+    assert result["model_snapshots"] == {"enabled": True, "scope": "any"}
     assert (state / "model_snapshots").read_text(encoding="utf-8").strip() == "on"
     assert cv.model_snapshots_enabled() is True
-    _set_mode(state, "tool_only")  # the second half of the double gate: Capture Control
+    assert cv.model_scope() == "any"
+
+    # The popup's toggle persists alongside enabled; the agent half reads the same scope.
+    scoped = asyncio.run(api.post_model_snapshots({"enabled": True, "scope": "chosen"}))
+    assert scoped["ok"] is True
+    assert scoped["model_snapshots"] == {"enabled": True, "scope": "chosen"}
+    assert (state / "model_scope").read_text(encoding="utf-8").strip() == "chosen"
+    assert cv.model_scope() == "chosen"
+    _write_scope(state, "any")
+    assert cv.model_scope() == "any"
 
     _write_status(state, _status())
     shot = cv.snapshot_tool({}, session_id="s1")
@@ -146,6 +157,12 @@ def test_the_toggle_refuses_a_non_boolean_and_does_not_hand_over(state: Path) ->
     assert not (state / "model_snapshots").exists(), "a typo must never hand the ability over"
 
 
+def test_the_toggle_refuses_an_unknown_scope(state: Path) -> None:
+    result = asyncio.run(api.post_model_snapshots({"enabled": True, "scope": "everything"}))
+    assert result["ok"] is False and "scope must be one of" in result["error"]
+    assert not (state / "model_snapshots").exists(), "a bad scope must not hand the ability over"
+
+
 def test_status_publishes_the_toggle(state: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     class _Engine:
         @staticmethod
@@ -156,7 +173,10 @@ def test_status_publishes_the_toggle(state: Path, monkeypatch: pytest.MonkeyPatc
     monkeypatch.setattr(api, "_watch_intake", lambda: {})
     asyncio.run(api.post_model_snapshots({"enabled": True}))
     payload = asyncio.run(api.get_status())
-    assert payload["model_snapshots"] == {"enabled": True}
+    assert payload["model_snapshots"] == {"enabled": True, "scope": "any"}
+    asyncio.run(api.post_model_snapshots({"enabled": True, "scope": "chosen"}))
+    payload = asyncio.run(api.get_status())
+    assert payload["model_snapshots"] == {"enabled": True, "scope": "chosen"}
 
 
 def test_a_handed_over_call_needs_a_running_watch(state: Path, fake_capture) -> None:
@@ -231,59 +251,98 @@ def test_capture_failure_is_reported(
     assert "minimized" in payload["error"]
 
 
-# --- the extra gate: Capture Control mode is required as well as the composer hand-over ----
+# --- the capture gate: composer Model + a source scope (Any Source / Chosen Source) --------
 
 
-def test_a_handover_alone_is_not_enough_without_capture_control_mode(
-    state: Path, fake_capture
-) -> None:
-    """An accidental Capture control=Model pick in the composer is harmless while "Rides your
-    turns" is on any other mode: the tool refuses and names the missing gate."""
-    _hand_over(state, mode="on_mention")  # the default mode
+def test_model_capture_works_without_any_mode_gate(state: Path, fake_capture) -> None:
+    """The old Rides-your-turns mode gate is gone: composer Capture control = Model is
+    enough, the default on_mention mode does not block, and the default scope is Any Source."""
+    _hand_over(state)  # no inject_mode file (default on_mention), no scope file (default any)
     _write_status(state, _status())
-    payload = _error_of(cv.snapshot_tool({"action": "list"}, session_id="s1"))
-    assert payload.get("needs_mode") is True
-    assert payload.get("mode") == "on_mention"
-    assert payload.get("needs_handover") is None
-    assert "Capture Control" in payload["error"] and "Rides your turns" in payload["error"]
-    assert fake_capture == []
-
-
-def test_every_other_mode_refuses_even_with_model_selected(state: Path, fake_capture) -> None:
-    _write_status(state, _status())
-    for mode in ("always", "on_change", "on_mention"):
-        _hand_over(state, mode=mode)
-        payload = _error_of(cv.snapshot_tool({}, session_id="s1"))
-        assert payload.get("needs_mode") is True, mode
-        assert payload.get("mode") == mode
-    assert fake_capture == [], "a refused gate must never touch the capture backend"
-
-
-def test_capture_control_mode_plus_model_hands_the_tool_over(state: Path, fake_capture) -> None:
-    _hand_over(state)  # tool_only = Capture Control mode + Capture control = Model
-    _write_status(state, _status())
+    assert cv.inject_mode() == cv.DEFAULT_INJECT_MODE == "on_mention"
+    assert cv.model_scope() == cv.MODEL_SCOPE_ANY
     shot = cv.snapshot_tool({}, session_id="s1")
-    assert isinstance(shot, dict) and shot["_multimodal"] is True
+    assert isinstance(shot, dict) and shot["meta"]["scope"] == "any"
     assert len(fake_capture) == 1
 
 
-def test_capture_control_mode_stays_strictly_non_ambient_after_a_tool_call(
-    state: Path, fake_capture
-) -> None:
-    """The model gets an image only from its own snapshot call — in Capture Control mode no
-    ambient text rides turns, before or after the call, and a tool call never licenses the
-    on_mention mode either."""
-    _hand_over(state)
+def test_chosen_scope_lists_only_the_chosen_source(state: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _hand_over(state, scope="chosen")
+    _write_status(state, _status())  # chosen: monitor-1
+
+    def boom():
+        raise AssertionError("Chosen Source must not enumerate every source")
+
+    monkeypatch.setattr(cv, "_tool_list_sources", boom)
+    data = json.loads(cv.snapshot_tool({"action": "list"}, session_id="s1"))
+    assert data["ok"] is True and data["scope"] == "chosen"
+    assert data["count"] == 1 and [row["id"] for row in data["sources"]] == ["monitor-1"]
+    assert data["sources"][0]["watched"] is True
+    assert "Chosen Source" in data["note"] and "Any Source" in data["note"]
+    assert "cameras_hidden" not in data
+
+
+def test_chosen_scope_with_no_chosen_source_lists_nothing_and_says_why(state: Path) -> None:
+    _hand_over(state, scope="chosen")
+    _write_status(state, _status(monitor=None, source_label=""))
+    data = json.loads(cv.snapshot_tool({"action": "list"}, session_id="s1"))
+    assert data["ok"] is True and data["scope"] == "chosen"
+    assert data["count"] == 0 and data["sources"] == []
+    assert "no source is chosen" in data["note"]
+    payload = _error_of(cv.snapshot_tool({}, session_id="s1"))
+    assert payload.get("needs_source") is True and payload.get("scope") == "chosen"
+
+
+def test_chosen_scope_snapshots_only_the_chosen_source(state: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _hand_over(state, scope="chosen")
     _write_status(state, _status())
-    assert cv.build_context(mode="tool_only", session_id="s9", user_message="look at my screen") is None
-    cv.snapshot_tool({}, session_id="s9")
-    assert cv.build_context(mode="tool_only", session_id="s9", user_message="look at my screen") is None
-    assert cv.build_context(mode="on_mention", session_id="s9", user_message="carry on") is None
-    text = cv.build_context(mode="on_mention", session_id="s9", user_message="look at my screen")
-    assert text and DESC in text
+    fake = _sources_fixture()
+    monkeypatch.setattr(cv, "_capture_module", lambda: fake)
+    seen: list[dict] = []
+    monkeypatch.setattr(cv, "_model_snapshot_capture", lambda source: seen.append(source) or (_image(), ""))
+
+    payload = _error_of(cv.snapshot_tool({"source_id": "window-42"}, session_id="s1"))
+    assert payload.get("not_in_scope") is True
+    assert payload.get("scope") == "chosen" and payload.get("chosen_source_id") == "monitor-1"
+    assert "Chosen Source" in payload["error"] and "Any Source" in payload["error"]
+    assert seen == [], "a source outside Chosen Source scope must never be captured"
+
+    shot = cv.snapshot_tool({}, session_id="s1")
+    assert isinstance(shot, dict) and shot["meta"]["scope"] == "chosen" and shot["meta"]["watched"] is True
+    assert seen and seen[-1]["id"] == "monitor-1"
+    shot2 = cv.snapshot_tool({"source_id": "monitor-1"}, session_id="s1")
+    assert isinstance(shot2, dict) and shot2["meta"]["source_id"] == "monitor-1"
 
 
-# --- registration ---------------------------------------------------------------------------
+def test_chosen_scope_requires_a_running_watch(state: Path, fake_capture) -> None:
+    _hand_over(state, scope="chosen")
+    _write_status(state, _status(running=False))
+    payload = _error_of(cv.snapshot_tool({}, session_id="s1"))
+    assert payload.get("needs_watch") is True and payload.get("scope") == "chosen"
+    assert fake_capture == []
+
+
+def test_any_scope_keeps_any_source_accessible_and_is_the_default(state: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _hand_over(state)  # no scope file -> Any Source
+    _write_status(state, _status())
+    fake = _sources_fixture()
+    monkeypatch.setattr(cv, "_tool_list_sources", fake.list_sources)
+    data = json.loads(cv.snapshot_tool({"action": "list"}, session_id="s1"))
+    assert data["scope"] == "any" and len(data["sources"]) == 4
+    monkeypatch.setattr(cv, "_capture_module", lambda: fake)
+    seen: list[dict] = []
+    monkeypatch.setattr(cv, "_model_snapshot_capture", lambda source: seen.append(source) or (_image(), ""))
+    shot = cv.snapshot_tool({"source_id": "window-42"}, session_id="s1")
+    assert isinstance(shot, dict) and shot["meta"]["scope"] == "any"
+    assert seen and seen[0]["id"] == "window-42"
+
+
+def test_scope_file_normalizes_unknown_values_to_any(state: Path) -> None:
+    assert cv.model_scope() == "any"
+    _write_scope(state, "chosen")
+    assert cv.model_scope() == "chosen"
+    _write_scope(state, "weird")
+    assert cv.model_scope() == "any"
 
 
 def test_register_announces_the_snapshot_tool() -> None:
@@ -518,25 +577,30 @@ def test_the_tool_schema_advertises_list_and_source_id() -> None:
     assert props["action"]["enum"] == ["snapshot", "list"]
     assert "source_id" in props and "rect" in props
     desc = schema["description"]
-    assert "Capture control to Model" in desc
-    assert "Capture Control" in desc and "Rides your turns" in desc
-    assert "DOUBLE-GATED" in desc and "not just the watched one" in desc
+    assert "Capture control beside the + button" in desc
+    assert "Any Source" in desc and "Chosen Source" in desc
+    assert "not just the watched one" in desc and "Rides your turns" in desc
+    assert "on mention by default" in desc
+    assert "DOUBLE-GATED" not in desc and "Capture Control" not in desc
     assert "counts as your own mention" not in desc
     assert "action='list'" in desc and "source_id" in desc
-    assert "no watch is needed" in desc and "minimized window is restored in the background" in desc
+    assert "no watch needed" in desc and "minimized window is restored in the background" in desc
 
 
 # --- "on mention" strictness: awareness via the tool, images only on request ---------------
 
 
-def test_capture_control_mode_never_pushes_an_image_only_the_request_returns_one(
-    state: Path, monkeypatch
+def test_capture_never_pushes_an_image_only_the_request_returns_one(
+    state: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Capture Control context is text only; no image reaches the model unless it calls
-    action='snapshot', and action='list' is metadata JSON with no pixels."""
+    """The default on_mention mode's context is text only; no image reaches the model unless
+    it calls action='snapshot', and action='list' is metadata JSON with no pixels. A snapshot
+    call never licenses ambient text afterwards."""
     _hand_over(state)
     _write_status(state, _status())
-    assert cv.build_context(mode="tool_only", session_id="s1", user_message="carry on") is None
+    assert cv.build_context(mode="on_mention", session_id="s1", user_message="carry on") is None
+    mentioned = cv.build_context(mode="on_mention", session_id="s1", user_message="look at my screen")
+    assert mentioned and DESC in mentioned
 
     fake = _sources_fixture()
     monkeypatch.setattr(cv, "_tool_list_sources", fake.list_sources)
@@ -547,13 +611,14 @@ def test_capture_control_mode_never_pushes_an_image_only_the_request_returns_one
     monkeypatch.setattr(cv, "_model_snapshot_capture", lambda source: (_image(), ""))
     shot = cv.snapshot_tool({"source_id": "window-42"}, session_id="s1")
     assert isinstance(shot, dict) and shot["content"][1]["type"] == "image_url"
+    cv.reset_injection_state()
     assert cv.build_context(mode="on_mention", session_id="s1", user_message="carry on") is None
 
 
 def test_other_modes_keep_their_own_ambient_rules(state: Path) -> None:
-    """Capture Control mode's extra gate only gates the tool; ambient modes keep their own
-    rules (always, on_change, on_mention — the latter with user mentions only)."""
-    _hand_over(state, mode="always")
+    """Ambient modes keep their own rules (always, on_change, on_mention — the latter with
+    user mentions only); Capture control=Model does not change ambient sharing."""
+    _hand_over(state)
     _write_status(state, _status())
     always = cv.build_context(mode="always", session_id="s1", user_message="carry on")
     assert always and DESC in always

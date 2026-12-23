@@ -116,10 +116,13 @@ def test_on_mention_still_needs_a_fresh_reading(state: Path) -> None:
     assert cv.build_context(mode="on_mention", user_message="what's on my screen?") is None
 
 
-def test_tool_only_injects_nothing(state: Path) -> None:
-    """No ambient context by design — and no exception when the mode is useless here."""
+def test_a_removed_tool_only_mode_falls_back_to_the_default(state: Path) -> None:
+    """Capture Control was removed from Rides your turns in 2.7: tool_only is no longer a
+    mode, and a legacy tool_only value resolves to the default on_mention behaviour."""
     _write(state, _status())
-    assert cv.build_context(mode="tool_only") is None
+    assert "tool_only" not in cv.INJECT_MODES
+    assert cv.build_context(mode="tool_only", user_message="carry on") is None
+    assert cv.build_context(mode="tool_only", user_message="look at my screen") is not None
 
 
 @pytest.mark.parametrize("mode", cv.INJECT_MODES)
@@ -156,9 +159,11 @@ def test_the_environment_accepts_hyphenated_modes(state: Path, monkeypatch: pyte
 
 def test_the_hook_honours_the_mode_from_the_environment(state: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """End to end through the registered hook body, not just build_context()."""
-    monkeypatch.setenv(cv.INJECT_MODE_ENV, "tool_only")
+    monkeypatch.setenv(cv.INJECT_MODE_ENV, "always")
     _write(state, _status())
-    assert cv.on_pre_llm_call(session_id="s1", user_message="look at my screen") is None
+    assert cv.on_pre_llm_call(session_id="s1", user_message="look at my screen") is not None
+    monkeypatch.setenv(cv.INJECT_MODE_ENV, "tool_only")  # removed mode is ignored
+    assert cv.inject_mode() == cv.DEFAULT_INJECT_MODE
 
 
 def test_the_tracked_sessions_stay_bounded(state: Path) -> None:
@@ -205,15 +210,15 @@ def test_clearing_the_pane_pick_restores_the_environment(
     state: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setenv(cv.INJECT_MODE_ENV, "always")
-    _pick(state, "tool_only")
-    assert cv.inject_mode() == "tool_only"
+    _pick(state, "on_change")
+    assert cv.inject_mode() == "on_change"
     (state / "inject_mode").unlink()
     assert cv.inject_mode() == "always"
 
 
 def test_the_hook_reads_the_pane_pick_end_to_end(state: Path) -> None:
-    """Through the registered hook body: a pick of tool_only silences injection with no
-    environment variable, no restart, and no test-only override."""
+    """Through the registered hook body: a pick of always injects without mention words and
+    with no environment variable, no restart, and no test-only override."""
     _write(state, _status())
-    _pick(state, "tool_only")
-    assert cv.on_pre_llm_call(session_id="s1", user_message="look at my screen") is None
+    _pick(state, "always")
+    assert cv.on_pre_llm_call(session_id="s1", user_message="look at my screen") is not None

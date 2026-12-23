@@ -18,7 +18,7 @@ Peripheral Vision is a plugin for [Hermes](https://hermes-agent.nousresearch.com
 - **Pre-LLM context injection** — adds live descriptions to a turn through the `pre_llm_call` hook, gated by the inject mode (picked in the pane, or `PV_VISION_INJECT_MODE`) so a screen that has not moved does not pay for itself on every turn
 - **Desktop pane** — shows a live preview with monitor/window/camera picker and vision model candidates. Picker thumbnails load lazily as rows come near the viewport (only a handful of `/preview` captures run at once, bounded to 4), `window-<hwnd>` lookups are direct (no full enumeration) and window exe lookups are cached briefly, so a 150-window list opens quickly instead of grabbing every row at once
 - **Snapshots** — two always-visible buttons in the composer, right of its **+** button: a camera frame, or a drag-cropped screenshot of a display or window, lands in the message input ready to send; their source menus show the same live preview thumbnails as the pane's picker
-- **Capture control (User / Model)** — the capsule beside the + button in the composer says who may take snapshots: **User** (the default — only your buttons) or **Model**, which hands the model the snapshot tool (`peripheral_vision_snapshot`) only while the pane's **Rides your turns** is ALSO set to **Capture Control** (double gate — a stray Model pick in the composer is refused in every other mode); with both set it can list the capturable sources and snapshot the watched source or **any listed display, window or camera** (a minimized window is restored in the background without activation for a full-size grab, then minimized again). Capture Control mode is strictly non-ambient: an image reaches the model only as the result of its own tool call, and the sidebar's info block + tooltips state the gate and the any-source reach
+- **Capture control (User / Model + source scope)** — the capsule beside the + button in the composer says who may take snapshots: **User** (the default — only your buttons) or **Model**. Clicking **Model opens a sleek popup** with an **Any Source / Chosen Source** toggle: **Any Source** (the default) lets the model list and snapshot **any listed display, window or camera** — not just the watched one, with no watch needed for an explicit `source_id`; **Chosen Source** restricts it to the source currently chosen in the sidebar (a running watch is required, listing returns only that source). Confirming the popup hands the snapshot tool (`peripheral_vision_snapshot`) to the model for that scope. "Rides your turns" stays on mention by default, so the model only sees a frame when it asks for one — never an automatic image stream; the Model button's tooltip says so, and there is no Capture control dialogue in the sidebar
 
 ## Platform support
 
@@ -253,8 +253,11 @@ environment/default value. The select's tooltip names where the current value co
 |------|-------------------|
 | `on_change` | Only when the reading differs from the last one sent in that session — plus a re-send of unchanged content every 10 minutes, so a screen that never moves is still re-anchored instead of going silent for the rest of a long session |
 | `always` | Every turn while the reading is fresh (what the plugin did before modes existed) |
-| `on_mention` *(default)* | Only when your own message points at the screen — `screen`, `monitor`, `display`, `desktop`, `what do you see`, `can you see`, `look at`, `see this`, `this window`, `visible` (the full list is `MENTION_PATTERNS` in `__init__.py`, kept narrow on purpose: firing on the word "window" in "open a new window" costs tokens on a turn that never needed eyes). User mentions only — a model tool call no longer licenses ambient text |
-| `tool_only` (pane label **Capture Control**) | **No ambient sharing** — the model receives an image only from its own snapshot tool call. Extra gate: the tool (`peripheral_vision_snapshot`) works only while BOTH this mode is picked here AND **Capture control** is set to Model beside the + button; a stray Model pick in the composer is refused in every other mode. With both set, `action='list'` + `action='snapshot'` can reach ANY listed source (any display, window or camera — not just the watched one; no watch is needed for a `source_id`). Tooltip, the tool description and the pane's info block all say so |
+| `on_mention` *(default)* | Only when your own message points at the screen — `screen`, `monitor`, `display`, `desktop`, `what do you see`, `can you see`, `look at`, `see this`, `this window`, `visible` (the full list is `MENTION_PATTERNS` in `__init__.py`, kept narrow on purpose: firing on the word "window" in "open a new window" costs tokens on a turn that never needed eyes). User mentions only — a model tool call never licenses ambient text |
+
+Rides your turns only governs ambient sharing: the model's capture gate lives in the
+composer's Capture control popup (Any Source / Chosen Source scope), and selecting Model
+leaves this select on `on_mention` by default.
 
 Every mode keeps the same hard gates: the capture loop must be **alive** — its heartbeat in
 `status.json` newer than 120 seconds, so a backend that crashed or was killed stops injecting
@@ -303,23 +306,27 @@ Beside the two buttons is **Capture control** — one obround capsule holding th
 **Capture** over **Control** label, a hairline divider, and the **User** (person icon) /
 **Model** (assistant icon) selector. The lit segment is who may capture: its outer end is
 rounded to match the capsule outline while its inner edge stays straight at the middle.
-**User** is the default and means only your buttons can take snapshots. Picking **Model** hands
-the snapshot tool to the model **only when "Rides your turns" is also set to Capture Control**
-in the pane — the extra gate, so accidentally clicking Model in the composer grants nothing;
-the sidebar's info block shows the gate state (`User — waiting for Model beside +` / `Model —
-gated (Rides your turns is …)` / `Model — any source`). With both set, the model can call
-`peripheral_vision_snapshot` itself, **list** the capturable sources (`action='list'`), and
-snapshot either the watched source (no `source_id`; needs a running watch) or **any listed
-display, window or camera** by `source_id` — not just the watched one, and no watch is needed
-for that path. A snapshot is a fresh grab at the source's own size, not the preview, capped at
-1400 px on the long edge (`PV_MODEL_SNAP_MAX_EDGE`) unless cropped smaller with `rect`
-(fractions, taken before the cap so a small region stays at native detail). A minimized window
-is restored in the background **without activation**, captured at full size and minimized again
-in the same call (`capture.grab_highres`); background (covered) windows are captured at their
-own pixels. The watched source's snapshot still carries the latest description; a directly
-requested other source says so instead. Capture Control mode is strictly non-ambient — a frame
-reaches the model only as the result of its own snapshot call, and picking User takes the
-ability back immediately.
+**User** is the default and means only your buttons can take snapshots. Clicking **Model opens
+a sleek scope popup** — a confirmation step (never a one-click hand-over) with an **Any Source /
+Chosen Source** toggle, two option cards with icons and descriptions — and confirming hands the
+snapshot tool to the model for that scope. Clicking Model while it is already active reopens the
+popup to change the scope. The Model button's tooltip explains that "Rides your turns" defaults
+to **on mention**, so the model only sees a frame when it asks; nothing is pushed ambiently.
+**Any Source** (the default) lets the model call `peripheral_vision_snapshot` itself, **list**
+the capturable sources (`action='list'`), and snapshot either the watched source (no `source_id`;
+needs a running watch) or **any listed display, window or camera** by `source_id` — not just the
+watched one, and no watch is needed for that path. **Chosen Source** limits it to the source
+currently chosen in the sidebar: `action='list'` returns only that source, other `source_id`s are
+refused (`not_in_scope`), and a running watch is required. A snapshot is a fresh grab at the
+source's own size, not the preview, capped at 1400 px on the long edge
+(`PV_MODEL_SNAP_MAX_EDGE`) unless cropped smaller with `rect` (fractions, taken before the cap so
+a small region stays at native detail). A minimized window is restored in the background
+**without activation**, captured at full size and minimized again in the same call
+(`capture.grab_highres`); background (covered) windows are captured at their own pixels. The
+watched source's snapshot still carries the latest description; a directly requested other
+source says so instead. A frame reaches the model only as the result of its own snapshot call,
+and clicking **User** takes the ability back immediately. The sidebar no longer carries a
+Capture control dialogue — the tooltip and the popup explain the gate.
 
 ## Security & Privacy
 
@@ -339,24 +346,27 @@ This plugin captures screen content and enumerates window titles. Key facts:
   Window titles stay in the source lists (source metadata, the same class of thing a task
   manager shows); stop, interval, inject-mode and vision settings stay reachable so a watch
   can always be torn down — only pixel-derived content is gated.
-- **The model's snapshot tool is double-gated — and when active it covers any listed source,
-  not just the watched one.** `peripheral_vision_snapshot` refuses both actions unless BOTH
-  **Capture control** is set to Model beside the + button (User is the default) AND the
-  pane's "Rides your turns" is set to **Capture Control** (`tool_only`); a stray Model pick in
-  the composer refuses with `needs_mode`, naming the mode. `action='list'` returns the same
-  source enumeration the pane picker shows (displays, windows, cameras; quiet virtual cameras
-  stay hidden), including window titles/executables — metadata, no pixels. `action='snapshot'`
-  with a `source_id` captures that source without needing a watch; omitting `source_id`
-  captures the watched source (needs a running watch). A different camera than the one a
-  running watch holds is refused rather than swapping the device. A minimized window is
-  restored in the background **without activation** for the grab and minimized again straight
-  after (the app's own restore events do fire during that moment; our calls do not change the
-  foreground); a covered window prints its own pixels. Capture Control mode is strictly
-  non-ambient: no description or image rides a turn on its own, and a snapshot call does not
-  license `on_mention` text either — the frame travels as a native image part of the tool
-  result (with a text summary for text-only models). Picking User or leaving Capture Control
-  mode revokes the ability immediately, and the sidebar's info block + tooltips state the
-  gate and the any-source reach.
+- **The model's snapshot tool is gated by Capture control = Model plus the popup's source
+  scope.** `peripheral_vision_snapshot` refuses both actions while **Capture control** beside
+  the + button is User (the default; `needs_handover`). Picking Model opens the scope popup —
+  **Any Source** (default) or **Chosen Source** — and the persisted scope is enforced:
+  - *Any Source*: `action='list'` returns the same source enumeration the pane picker shows
+    (displays, windows, cameras; quiet virtual cameras stay hidden), including window
+    titles/executables — metadata, no pixels. `action='snapshot'` with a `source_id` captures
+    that source without needing a watch; omitting `source_id` captures the watched source
+    (needs a running watch).
+  - *Chosen Source*: `action='list'` returns only the source currently chosen in the sidebar
+    (no enumeration of other windows), `action='snapshot'` captures only that source with a
+    running watch, and any other `source_id` is refused (`not_in_scope`).
+  A different camera than the one a running watch holds is refused rather than swapping the
+  device; virtual/quiet cameras are never opened by a guessed id (`virtual_camera`). A
+  minimized window is restored in the background **without activation** for the grab and
+  minimized again straight after (the app's own restore events do fire during that moment; our
+  calls do not change the foreground); a covered window prints its own pixels. No image or
+  description is ever pushed ambiently: a snapshot call does not license `on_mention` text, and
+  the frame travels as a native image part of the tool result (with a text summary for
+  text-only models). Clicking User revokes the ability immediately; the Model button tooltip
+  and the popup explain the gate ("Rides your turns" defaults to on mention).
 - **Treat a running watch as screen-sharing** — while a source is selected in the pane,
   whatever is in the watched region is readable through the preview and status routes by
   anything that can reach the dashboard, so do not expose the dashboard to an untrusted

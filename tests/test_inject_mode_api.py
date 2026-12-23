@@ -109,9 +109,17 @@ def test_status_reports_the_mode_and_its_source(
 
     monkeypatch.setattr(api, "ENGINE", _Running())
     monkeypatch.setattr(api, "_watch_intake", lambda: {})
-    asyncio.run(api.post_inject_mode({"mode": "tool_only"}))
+    asyncio.run(api.post_inject_mode({"mode": "always"}))
     payload = asyncio.run(api.get_status())
-    assert payload["inject_mode"] == {"mode": "tool_only", "source": "pane"}
+    assert payload["inject_mode"] == {"mode": "always", "source": "pane"}
+
+
+def test_the_removed_tool_only_mode_is_refused(pinned: Path) -> None:
+    """Capture Control no longer lives in Rides your turns: the old value is refused."""
+    result = asyncio.run(api.post_inject_mode({"mode": "tool_only"}))
+    assert result["ok"] is False and "mode must be one of" in result["error"]
+    assert not pinned.exists()
+    assert "tool_only" not in api.INJECT_MODES
 
 
 def test_the_shipped_defaults_are_on_mention_and_five_seconds() -> None:

@@ -138,25 +138,20 @@ function formatBlink(ms) {
 // one decision instead of two.
 const KIND_LABEL = { monitor: 'Display', window: 'Window', camera: 'Camera' }
 
-// When a fresh reading rides a turn — the same four modes the agent half knows, ordered
+// When a fresh reading rides a turn — the same three modes the agent half knows, ordered
 // everyday-first. The labels are the user's words; the tooltip carries the full sentence.
-// The last one (value `tool_only`, shown as "Capture Control") is the double-gated model
-// mode: nothing ambient rides turns; the snapshot tool works only while this is picked here
-// AND Capture control in the composer is Model (an accidental Model pick elsewhere refuses).
+// The model's capture gate is NOT here: it lives in the composer's Capture control popup
+// (Any Source / Chosen Source scope), so this select only governs ambient sharing.
 const INJECT_MODES = [
   { value: 'on_change', label: 'on change' },
   { value: 'always', label: 'every turn' },
-  { value: 'on_mention', label: 'on mention' },
-  { value: 'tool_only', label: 'Capture Control' }
+  { value: 'on_mention', label: 'on mention' }
 ]
-const INJECT_LABEL = Object.fromEntries(INJECT_MODES.map(option => [option.value, option.label]))
 const INJECT_HINT = {
   on_change:
     'a fresh reading rides a turn only when the screen changed since the last one sent (re-anchored every 10 minutes)',
   always: 'every turn while the reading is fresh',
-  on_mention: 'only when your message points at the screen, e.g. “look at my screen”',
-  tool_only:
-    'no ambient sharing — the model may list and snapshot ANY source (any display, window or camera — not just the watched one) through its snapshot tool, and only while this option is picked here AND Capture control beside + is set to Model. Two deliberate gates: a stray Model pick in the composer stays refused in every other mode'
+  on_mention: 'only when your message points at the screen, e.g. “look at my screen”'
 }
 // Where the current value comes from, named so the tooltip can say it.
 const INJECT_SOURCE = {
@@ -573,6 +568,39 @@ function SnapMenu({ ctx, sources, kind, disabled, onPick }) {
   })
 }
 
+// One option card in the Model capture-scope popup (Any Source / Chosen Source). Plain
+// <button> with role=radio plus plugin-stylesheet classes so the look is ours.
+function ScopeOption({ value, label, detail, icon, selected, onPick }) {
+  return jsxs('button', {
+    type: 'button',
+    role: 'radio',
+    'aria-checked': selected,
+    className: `hermes-pv-scope-opt${selected ? ' is-on' : ''}`,
+    onClick: () => onPick(value),
+    children: [
+      jsx('span', {
+        className: 'hermes-pv-scope-opt-icon',
+        'aria-hidden': true,
+        children: jsx(Codicon, { name: icon, size: '1rem' })
+      }),
+      jsxs('span', {
+        className: 'hermes-pv-scope-opt-text',
+        children: [
+          jsx('span', { className: 'hermes-pv-scope-opt-label', children: label }),
+          jsx('span', { className: 'hermes-pv-scope-opt-detail', children: detail })
+        ]
+      }),
+      selected
+        ? jsx('span', {
+            className: 'hermes-pv-scope-opt-check',
+            'aria-hidden': true,
+            children: jsx(Codicon, { name: 'check', size: '0.75rem' })
+          })
+        : null
+    ]
+  })
+}
+
 // The composer's snapshot tools: two ghost icon buttons styled exactly like the app's "+"
 // button they sit beside, plus the crop overlay they open. Registered once in
 // `composer.leading`, so every composer shows them whatever its Blink-rate setting. Each
@@ -627,18 +655,30 @@ function SnapshotTools({ ctx }) {
   // value. Default: User (the model gets nothing until the user picks Model).
   const queryClient = useQueryClient()
   const [handoffPick, setHandoffPick] = useState(null)
+  // The scope popup that opens when the user clicks Model: a two-option toggle (Any Source /
+  // Chosen Source) written alongside enabled=true. This is the capture gate's dialog — it is
+  // the deliberate confirmation step instead of an accidental one-click hand-over, and the
+  // saved scope is enforced by the agent half's tool.
+  const [scopeOpen, setScopeOpen] = useState(false)
+  const [scopePick, setScopePick] = useState(null)
   const snapshotsState = (status.data || {}).model_snapshots
   const modelSnapshotsOn =
     handoffPick !== null ? handoffPick : Boolean(snapshotsState && snapshotsState.enabled)
+  const modelScope = snapshotsState && snapshotsState.scope === 'chosen' ? 'chosen' : 'any'
+  const scopeChoice = scopePick || modelScope
   const changeHandoff = useCallback(
-    async next => {
-      if (handoffPick !== null || next === modelSnapshotsOn) {
+    async (next, nextScope) => {
+      if (handoffPick !== null) {
+        return
+      }
+      if (next === modelSnapshotsOn && (next === false || nextScope === modelScope)) {
         return
       }
       haptic('tap')
       setHandoffPick(next)
       try {
-        const result = await ctx.rest('/model_snapshots', { method: 'POST', body: { enabled: next } })
+        const body = next ? { enabled: true, scope: nextScope || modelScope } : { enabled: false }
+        const result = await ctx.rest('/model_snapshots', { method: 'POST', body })
         if (result && result.ok === false) {
           host.notify({
             kind: 'warning',
@@ -653,8 +693,31 @@ function SnapshotTools({ ctx }) {
         setHandoffPick(null)
       }
     },
-    [ctx, queryClient, handoffPick, modelSnapshotsOn]
+    [ctx, queryClient, handoffPick, modelSnapshotsOn, modelScope]
   )
+  // User revokes immediately (and does nothing if already User). Model opens the scope
+  // popup — also when Model is already active, so its scope can be changed.
+  const pickUser = useCallback(() => {
+    if (handoffPick !== null || !modelSnapshotsOn) return
+    changeHandoff(false)
+  }, [changeHandoff, handoffPick, modelSnapshotsOn])
+  const pickModel = useCallback(() => {
+    if (handoffPick !== null) return
+    haptic('tap')
+    setScopePick(modelScope)
+    setScopeOpen(true)
+  }, [handoffPick, modelScope])
+  const cancelScope = useCallback(() => {
+    setScopeOpen(false)
+    setScopePick(null)
+  }, [])
+  const confirmScope = useCallback(() => {
+    if (handoffPick !== null) return
+    const nextScope = scopePick || modelScope
+    setScopeOpen(false)
+    setScopePick(null)
+    changeHandoff(true, nextScope)
+  }, [changeHandoff, handoffPick, modelScope, scopePick])
 
   // The content gate for an overlay opened here: the overlay's source is published before
   // /snap/start, and while the overlay is up the 10s heartbeat keeps it fresh IF the pane is
@@ -920,13 +983,13 @@ function SnapshotTools({ ctx }) {
             {
               label: modelSnapshotsOn
                 ? 'Capture control: User — only your buttons can take snapshots (click to take the ability back from the model).'
-                : 'Capture control: User — only your buttons can take snapshots; the model is refused in every mode (Model also needs Rides your turns = Capture Control).',
+                : 'Capture control: User — only your buttons can take snapshots; the model is refused until you pick Model and choose its source scope.',
               children: jsx('button', {
                 type: 'button',
                 'aria-pressed': !modelSnapshotsOn,
                 'aria-label': 'capture control: user',
                 className: `hermes-pv-capture-opt is-user${modelSnapshotsOn ? '' : ' is-on'}`,
-                onClick: () => changeHandoff(false),
+                onClick: pickUser,
                 children: [
                   jsx(Codicon, { name: 'account', size: '0.8125rem' }),
                   jsx('span', { children: 'User' })
@@ -939,14 +1002,14 @@ function SnapshotTools({ ctx }) {
             Tip,
             {
               label: modelSnapshotsOn
-                ? 'Capture control: Model — the snapshot tool is handed to the model, but it only works while Rides your turns is set to Capture Control; then it may list and snapshot ANY display, window or camera, not just the watched source.'
-                : 'Capture control: Model — hand the snapshot tool to the model (extra gate: it only works while Rides your turns is set to Capture Control); with both set it may snapshot ANY listed source, not just the watched one.',
+                ? `Capture control: Model (${modelScope === 'chosen' ? 'Chosen Source' : 'Any Source'}) — the snapshot tool is handed to the model, and Rides your turns defaults to on mention, so it only sees a frame when it asks. Click to change the source scope.`
+                : 'Capture control: Model — hand the snapshot tool to the model. Rides your turns defaults to on mention, so the model only sees a frame when it asks; clicking Model opens the source-scope popup (Any Source or Chosen Source).',
               children: jsx('button', {
                 type: 'button',
                 'aria-pressed': modelSnapshotsOn,
                 'aria-label': 'capture control: model',
                 className: `hermes-pv-capture-opt is-model${modelSnapshotsOn ? ' is-on' : ''}`,
-                onClick: () => changeHandoff(true),
+                onClick: pickModel,
                 children: [
                   jsx(Codicon, { name: 'copilot', size: '0.8125rem' }),
                   jsx('span', { children: 'Model' })
@@ -957,6 +1020,77 @@ function SnapshotTools({ ctx }) {
           )
         ]
       }),
+      // The Model capture-scope popup: a sleek confirmation dialog with the Any Source /
+      // Chosen Source toggle; confirming is the only way the composer hands capture to the
+      // model (and clicking Model while it is already active reopens this to change scope).
+      scopeOpen
+        ? jsx(Dialog, {
+            open: true,
+            onOpenChange: open => {
+              if (!open) cancelScope()
+            },
+            children: jsx(DialogContent, {
+              className: 'hermes-pv-scope-dialog',
+              children: jsxs('div', {
+                className: 'hermes-pv-scope-body',
+                children: [
+                  jsxs(DialogHeader, {
+                    children: [
+                      jsx(DialogTitle, {
+                        children: modelSnapshotsOn ? 'Model capture scope' : 'Hand capture to the model?'
+                      }),
+                      jsx(DialogDescription, {
+                        children:
+                          'Rides your turns stays on mention by default — the model only gets a frame when it asks for one, never an automatic stream. Choose what the model may reach:'
+                      })
+                    ]
+                  }),
+                  jsxs('div', {
+                    className: 'hermes-pv-scope-options',
+                    role: 'radiogroup',
+                    'aria-label': 'model source scope',
+                    children: [
+                      jsx(ScopeOption, {
+                        value: 'any',
+                        label: 'Any Source',
+                        detail: 'The model may list and snapshot any display, window or camera — not just the watched one.',
+                        icon: 'globe',
+                        selected: scopeChoice === 'any',
+                        onPick: setScopePick
+                      }),
+                      jsx(ScopeOption, {
+                        value: 'chosen',
+                        label: 'Chosen Source',
+                        detail: 'The model may only snapshot the source currently chosen in the sidebar (a running watch is required).',
+                        icon: 'eye',
+                        selected: scopeChoice === 'chosen',
+                        onPick: setScopePick
+                      })
+                    ]
+                  }),
+                  jsx(DialogFooter, {
+                    children: jsxs('div', {
+                      className: 'hermes-pv-scope-actions',
+                      children: [
+                        jsx(Button, {
+                          variant: 'ghost',
+                          disabled: handoffPick !== null,
+                          onClick: cancelScope,
+                          children: 'Cancel'
+                        }),
+                        jsx(Button, {
+                          disabled: handoffPick !== null,
+                          onClick: confirmScope,
+                          children: modelSnapshotsOn ? 'Save scope' : 'Hand over to model'
+                        })
+                      ]
+                    })
+                  })
+                ]
+              })
+            })
+          })
+        : null,
       // The live snapshot overlay: a feed of the chosen source with a drag-to-crop
       // selection. Snap closes it first, then hands the PNG to the chat input.
       ownsSnap
@@ -1174,12 +1308,6 @@ function PeripheralVisionPane({ ctx }) {
   const injectState = data.inject_mode || null
   const injectMode = injectPick || (injectState && injectState.mode) || 'on_mention'
   const injectOrigin = injectPick ? 'pane' : (injectState && injectState.source) || 'default'
-  // The double gate for the model's snapshot tool: "Rides your turns" must be Capture Control
-  // (mode tool_only) AND the composer's Capture control must be Model. Shown in the info block
-  // when either half is on, so a stray composer Model pick is visibly gated in the sidebar.
-  const captureModeOn = injectMode === 'tool_only'
-  const modelCaptureOn = Boolean(data.model_snapshots && data.model_snapshots.enabled)
-  const injectModeLabel = INJECT_LABEL[injectMode] || injectMode
   // The blink rate — input draft > pane pick > backend state > the 5-second default.
   const intervalState = data.interval || null
   const intervalMs = intervalPick || (intervalState ? String(intervalState.ms) : '5000')
@@ -1531,32 +1659,6 @@ function PeripheralVisionPane({ ctx }) {
                   jsx('span', { className: 'hermes-pv-info-note', children: 'nothing watched yet' })
                 ]
               }),
-          modelCaptureOn || captureModeOn
-            ? jsxs('div', {
-                className: 'hermes-pv-info-group',
-                children: [
-                  jsx('span', { className: 'hermes-pv-info-label', children: 'Capture control' }),
-                  jsx('span', {
-                    className: 'hermes-pv-info-value',
-                    children:
-                      modelCaptureOn && captureModeOn
-                        ? 'Model — any source'
-                        : modelCaptureOn
-                          ? `Model — gated (Rides your turns is ${injectModeLabel})`
-                          : 'User — waiting for Model beside +'
-                  }),
-                  jsx('span', {
-                    className: 'hermes-pv-info-note',
-                    children:
-                      modelCaptureOn && captureModeOn
-                        ? 'the model may list and snapshot ANY display, window or camera — not only the watched one'
-                        : modelCaptureOn
-                          ? 'extra gate: pick Capture Control under Rides your turns so the model may snapshot any source'
-                          : 'Capture Control mode is on; the model stays refused until Capture control beside + is set to Model'
-                  })
-                ]
-              })
-            : null,
           visionRoute.source === 'auxiliary' && visionRoute.active_model
             ? jsx('span', {
                 className: 'hermes-pv-info-note',
@@ -1882,6 +1984,21 @@ const CHIP_CSS = `
 .hermes-pv-capture-opt.is-on{color:var(--ui-accent)!important;background:color-mix(in srgb,var(--ui-accent) 14%,transparent)!important;box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--ui-accent) 38%,transparent),0 1px 2px rgb(0 0 0/.22)!important}
 .hermes-pv-capture-opt.is-on:hover{color:var(--ui-accent)!important;background:color-mix(in srgb,var(--ui-accent) 18%,transparent)!important}
 .hermes-pv-capture-opt:focus-visible{outline:2px solid var(--ui-accent);outline-offset:-2px}
+.hermes-pv-scope-dialog{width:27rem;max-width:min(92vw,27rem)!important}
+.hermes-pv-scope-body{display:flex;flex-direction:column;gap:12px}
+.hermes-pv-scope-options{display:flex;flex-direction:column;gap:8px}
+.hermes-pv-scope-opt{display:flex;align-items:flex-start;gap:10px;width:100%;padding:10px 12px;border:1px solid var(--ui-stroke-secondary);border-radius:12px;background:color-mix(in srgb,var(--ui-text-primary) 3%,transparent);color:var(--ui-text-primary);text-align:left;cursor:pointer;appearance:none;-webkit-appearance:none;font-family:inherit;transition:border-color .16s ease,background .16s ease,box-shadow .16s ease}
+.hermes-pv-scope-opt:hover{border-color:color-mix(in srgb,var(--ui-accent) 42%,transparent);background:color-mix(in srgb,var(--ui-accent) 7%,transparent)}
+.hermes-pv-scope-opt.is-on{border-color:color-mix(in srgb,var(--ui-accent) 65%,transparent);background:color-mix(in srgb,var(--ui-accent) 13%,transparent);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--ui-accent) 30%,transparent)}
+.hermes-pv-scope-opt:focus-visible{outline:2px solid var(--ui-accent);outline-offset:2px}
+.hermes-pv-scope-opt-icon{display:inline-flex;align-items:center;justify-content:center;width:30px;height:30px;flex:0 0 auto;border-radius:9px;color:var(--ui-accent);background:color-mix(in srgb,var(--ui-accent) 12%,transparent)}
+.hermes-pv-scope-opt-icon .codicon{font-size:0.9375rem;line-height:1}
+.hermes-pv-scope-opt-text{display:flex;flex-direction:column;gap:2px;min-width:0;flex:1 1 auto}
+.hermes-pv-scope-opt-label{font-size:0.8125rem;font-weight:600;line-height:1.25;color:var(--ui-text-primary)}
+.hermes-pv-scope-opt-detail{font-size:0.75rem;line-height:1.35;color:var(--ui-text-tertiary)}
+.hermes-pv-scope-opt-check{display:inline-flex;align-items:center;justify-content:center;width:18px;height:18px;flex:0 0 auto;margin-left:2px;margin-top:2px;border-radius:999px;color:var(--ui-accent);background:color-mix(in srgb,var(--ui-accent) 16%,transparent)}
+.hermes-pv-scope-opt-check .codicon{font-size:0.75rem;line-height:1}
+.hermes-pv-scope-actions{display:flex;justify-content:flex-end;gap:8px}
 `
 
 function VisionChip({ ctx, showPane, hidePane }) {

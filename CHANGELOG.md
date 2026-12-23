@@ -3,6 +3,46 @@
 All notable changes to this plugin. Nothing before the first public release was published, so
 `1.0.0` covers the whole plugin as shipped.
 
+## [2.7.0] - 2026-12-23
+
+### Changed — a sleek scope popup replaces the Capture Control mode gate
+- **Capture Control is gone from Rides your turns.** The select is back to its three ambient
+  modes (`on change`, `every turn`, `on mention` — the default); the `tool_only` value was
+  removed from both halves' `INJECT_MODES` (legacy env/file picks fall back to the default).
+  A model tool call remains strictly non-ambient: it never licenses `on_mention` text.
+- **Clicking Model in the composer opens a scope popup** instead of a one-click hand-over.
+  The dialog (`hermes-pv-scope-dialog`, `ScopeOption` radio cards with `globe` / `eye` icons
+  and a `check` badge) offers **Any Source** (default — list & snapshot any display, window
+  or camera, not just the watched one, no watch needed for an explicit `source_id`) or
+  **Chosen Source** (only the source currently chosen in the sidebar, listing returns just
+  it, a running watch is required). Cancel aborts; the primary button says
+  `Hand over to model` when enabling and `Save scope` when Model is already active (clicking
+  Model while lit reopens the popup to change the scope). Clicking User revokes immediately.
+- **Scope is persisted and enforced:** new state file `model_scope` (`any` default / `chosen`)
+  written by `POST /model_snapshots {enabled, scope}` (validated; unknown scope refused) and
+  published by `/status` as `model_snapshots: {enabled, scope}`. The agent-half tool reads
+  `model_scope()`: Any Source keeps `action='list'` + any `source_id`; Chosen Source's
+  `action='list'` returns only the watched/chosen source (no enumeration), snapshots only
+  that source (running watch required), and refuses other ids with `not_in_scope` /
+  `chosen_source_id`. Refusals: `needs_handover`, `needs_watch`, `needs_source`,
+  `not_in_scope`.
+- **Tooltip + sidebar cleanup:** the Model button's tooltip now states the hand-over opens
+  the Any Source / Chosen Source popup and that **Rides your turns defaults to on mention**
+  (so the model only sees a frame when it asks); the active tooltip names the current scope
+  and click-to-change. The sidebar's Capture control info block (and its `captureModeOn` /
+  `modelCaptureOn` / `injectModeLabel` wiring) is removed. The tool schema/description and
+  README now describe Capture control + scope instead of the double gate.
+
+### Tests
+- **418 passed / 1 skipped** (+4 net): scope-gate tests replace the double-gate tests
+  (Any default works with `on_mention`, Chosen lists only the chosen source and refuses
+  `window-42` with `not_in_scope`, Chosen with no chosen source / no running watch, scope
+  normalization, backend scope validation + `/status` publication, `model_scope`/file
+  agreement). Injection tests cover the removed `tool_only` fallback/refusal. Pane + harness
+  (pane 45/45, snap 27/27, run 21/21) assert the popup markup/CSS, the Model tooltip wording,
+  and the removed dropdown option/sidebar block. `ruff` clean, `hermes plugins validate`
+  passed, JS OK; rendered dark/light popup mockup checked.
+
 ## [2.6.2] - 2026-12-23
 
 ### Fixed (CI green)
