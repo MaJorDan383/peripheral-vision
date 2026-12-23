@@ -297,9 +297,14 @@ def test_the_blink_rate_is_a_typed_value_not_a_dropdown() -> None:
     assert "const unit = match" in pane and "a bare number is seconds" in pane
     # The box: text input, format hint placeholder/title/aria, commits on blur or Enter, Esc cancels.
     assert "className: 'hermes-pv-blink-input'" in pane
-    assert "placeholder: 'e.g. 5s, 1.5s, 500ms'" in pane
-    assert "'aria-label': `blink rate — ${BLINK_HINT}`" in pane
-    assert "title: `Blink rate: ${BLINK_HINT}`" in pane
+    assert "placeholder: '5s, 1.5s, 500ms'" in pane
+    assert "jsx('span', { children: 'Capture Rate:' })" in pane
+    assert "children: 'Blink rate:'" not in pane, "renamed to Capture Rate"
+    assert "'aria-label': `capture rate — ${BLINK_HINT}`" in pane
+    assert "title: `Capture Rate: ${BLINK_HINT}`" in pane
+    assert "Blink rate format" not in pane and "Blink rate must" not in pane
+    assert "error: 'Capture Rate format: seconds like" in pane
+    assert "error: 'Capture Rate must be between 0.5s and 600s" in pane
     assert "onBlur: commitInterval" in pane
     assert "onChange: event => setIntervalDraft(event.target.value)" in pane
     assert "if (event.key === 'Enter') {" in pane and "event.currentTarget.blur()" in pane
@@ -360,6 +365,39 @@ def test_the_source_button_is_a_centered_eye_shaped_oval() -> None:
     assert "transform:translate(-50%,-50%)" in ring_line and "transform:translate(-50%,-50%)" in iris_line
     assert ".hermes-pv-eye-btn-label{position:relative;z-index:1;display:inline-block}" in pane
     assert ".hermes-pv-eye-btn .codicon" not in pane, "no icon styling left on the button"
+
+
+def test_the_model_info_block_is_organized_into_separate_lines() -> None:
+    """The "lists the model in use" text is no longer one run-on span with parentheticals:
+    a 'Describing with' label, the model on its own indented line, the source note on its own
+    indented line, then a 'Watching' label + its value — each group is a flex column on the
+    plugin's own stylesheet (no reliance on Tailwind utilities the app may not compile)."""
+    pane = PANE.read_text(encoding="utf-8")
+    assert "hermes-pv-info rounded border border-(--ui-stroke-secondary)" in pane
+    assert "'describing with '" not in pane, "the run-on inline span is gone"
+    assert "children: 'Describing with'" in pane
+    info_block = pane[pane.index("hermes-pv-info rounded border"):pane.index("error\n        ? jsx('div'")]
+    assert "className: 'hermes-pv-info-group'," in info_block
+    assert "jsx('span', { className: 'hermes-pv-info-label', children: 'Describing with' })" in info_block
+    assert "className: 'hermes-pv-info-value'," in info_block
+    assert "className: 'hermes-pv-info-note'," in info_block
+    assert "jsx('span', { className: 'hermes-pv-info-label', children: 'Watching' })" in info_block
+    assert "className: 'hermes-pv-info-watch'," in info_block
+    assert "children: 'nothing watched yet'" in info_block
+    # Old inline parenthetical formats are replaced by a separate note line.
+    assert " (auxiliary vision — the session model cannot see)" not in info_block
+    assert " (this session)" not in info_block
+    assert " (config default — no live session reported yet)" not in info_block
+    assert "'auxiliary vision — the session model cannot see'" in info_block
+    assert "'this session'" in info_block
+    assert "'config default — no live session reported yet'" in info_block
+    # Own stylesheet classes for the info block (flex column groups, indented values/notes).
+    assert ".hermes-pv-info{display:flex;flex-direction:column;gap:7px}" in pane
+    assert ".hermes-pv-info-group{display:flex;flex-direction:column;gap:2px;line-height:1.4}" in pane
+    assert ".hermes-pv-info-label{color:var(--ui-text-quaternary);letter-spacing:.02em}" in pane
+    assert ".hermes-pv-info-value{padding-left:9px;font-weight:500;color:var(--ui-text-tertiary);overflow-wrap:anywhere}" in pane
+    assert ".hermes-pv-info-note{padding-left:9px;color:var(--ui-text-quaternary);overflow-wrap:anywhere}" in pane
+    assert ".hermes-pv-info-watch{display:inline-flex;align-items:center;gap:6px;padding-left:9px;font-weight:500;color:var(--ui-text-tertiary)}" in pane
 
 
 def test_composer_snapshot_menus_show_the_pane_picker_previews() -> None:

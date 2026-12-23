@@ -3,6 +3,34 @@
 All notable changes to this plugin. Nothing before the first public release was published, so
 `1.0.0` covers the whole plugin as shipped.
 
+## [2.5.2] - 2026-12-23
+
+### Changed
+- **The Blink-rate box is ~25 % narrower — sized to what it actually needs.** The input rule
+  goes from `width:10.75rem` to `width:8rem` (height stays `1.5rem`, padding `8px`), and the
+  placeholder hint is shortened from `"e.g. 5s, 1.5s, 500ms"` to `"5s, 1.5s, 500ms"` so it fits
+  the smaller box without clipping (measured 79 px inside the 110 px content area at 12 px
+  Segoe UI; the full "seconds like 5s or 1.5s, or milliseconds like 500ms … empty = 5s" hint
+  stays in the title, aria-label and tooltip). Checked visually in dark and light renders.
+
+- **Renamed "Blink rate" → "Capture Rate."** The pane label, aria-label, title, tooltip and
+  the parser's validation messages now all say **Capture Rate** (the input behavior is unchanged).
+- **The model-in-use text block is tidier and uses new lines.** It was one run-on span with
+  parentheticals ("describing with provider · model (auxiliary vision — …)"); now each group is
+  a little flex column on the plugin's own stylesheet (`.hermes-pv-info-*`): a muted
+  **Describing with** label, the model on its own indented line, its source note on its own
+  indented line ("this session" / "auxiliary vision — the session model cannot see" / "config
+  default — no live session reported yet"), then a **Watching** label with the eye glyph +
+  source on its own line (or "nothing watched yet"), with the auxiliary/candidates notes below.
+
+### Tests
+- `tests/test_pane_helpers.py`: placeholder assertion updated to the compact hint; new
+  assertions for the Capture Rate labels/errors and a new
+  `test_the_model_info_block_is_organized_into_separate_lines` (labels, indented value/note
+  lines, no old inline parentheticals, `.hermes-pv-info-*` CSS). Harness `pane.mjs` asserts
+  the input rule's `width:8rem;height:1.5rem`, the Capture Rate label, and the tidied info
+  block; `406+1` tests pass, ruff clean, `hermes plugins validate` passed.
+
 ## [2.5.1] - 2026-12-23
 
 ### Changed

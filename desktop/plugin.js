@@ -112,14 +112,14 @@ function parseBlinkInput(raw) {
   const match = /^([0-9]+(?:\.[0-9]+)?)\s*(ms|msec|milliseconds?|s|sec|secs|seconds?)?$/.exec(text)
   if (!match) {
     return {
-      error: 'Blink rate format: seconds like “5s” or “1.5s”, or milliseconds like “500ms”. Empty = 5s.'
+      error: 'Capture Rate format: seconds like “5s” or “1.5s”, or milliseconds like “500ms”. Empty = 5s.'
     }
   }
   const amount = Number(match[1])
   const unit = match[2] || 's' // a bare number is seconds: "5" and "5s" both mean every 5 seconds
   const ms = Math.round(unit.startsWith('m') ? amount : amount * 1000)
   if (!Number.isFinite(ms) || ms < BLINK_MIN_MS || ms > BLINK_MAX_MS) {
-    return { error: 'Blink rate must be between 0.5s and 600s (500–600000 ms).' }
+    return { error: 'Capture Rate must be between 0.5s and 600s (500–600000 ms).' }
   }
   return { ms }
 }
@@ -1401,7 +1401,7 @@ function PeripheralVisionPane({ ctx }) {
       jsxs('div', {
         className: 'flex items-center gap-2 text-xs text-(--ui-text-tertiary)',
         children: [
-          jsx('span', { children: 'Blink rate:' }),
+          jsx('span', { children: 'Capture Rate:' }),
           jsx(Tip, {
             label: `How often the watch looks for changes — ${BLINK_HINT} Snapshots stay on demand — the buttons beside + in the composer capture whenever you click them.`,
             children: jsx('input', {
@@ -1410,9 +1410,9 @@ function PeripheralVisionPane({ ctx }) {
               inputMode: 'decimal',
               spellCheck: false,
               autoComplete: 'off',
-              'aria-label': `blink rate — ${BLINK_HINT}`,
-              placeholder: 'e.g. 5s, 1.5s, 500ms',
-              title: `Blink rate: ${BLINK_HINT}`,
+              'aria-label': `capture rate — ${BLINK_HINT}`,
+              placeholder: '5s, 1.5s, 500ms',
+              title: `Capture Rate: ${BLINK_HINT}`,
               value: intervalText,
               onChange: event => setIntervalDraft(event.target.value),
               onBlur: commitInterval,
@@ -1431,41 +1431,56 @@ function PeripheralVisionPane({ ctx }) {
 
       jsxs('div', {
         className:
-          'flex flex-col gap-1 rounded border border-(--ui-stroke-secondary) px-2 py-1.5 text-xs',
+          'hermes-pv-info rounded border border-(--ui-stroke-secondary) px-2 py-1.5 text-xs',
         children: [
-          jsxs('span', {
-            className: 'text-(--ui-text-quaternary)',
+          // Model in use — a header line, then the model on its own line, then where it came
+          // from on its own line (indented under "Describing with"), instead of one long run-on
+          // span with parentheticals.
+          jsxs('div', {
+            className: 'hermes-pv-info-group',
             children: [
-              'describing with ',
-              visionRoute.model
-                ? `${visionRoute.provider ? visionRoute.provider + ' · ' : ''}${visionRoute.model}`
-                : 'no model',
-              visionRoute.source === 'auxiliary'
-                ? ' (auxiliary vision — the session model cannot see)'
-                : visionRoute.active_source === 'session'
-                  ? ' (this session)'
-                  : ' (config default — no live session reported yet)'
+              jsx('span', { className: 'hermes-pv-info-label', children: 'Describing with' }),
+              jsx('span', {
+                className: 'hermes-pv-info-value',
+                children: visionRoute.model
+                  ? `${visionRoute.provider ? visionRoute.provider + ' · ' : ''}${visionRoute.model}`
+                  : 'no model'
+              }),
+              jsx('span', {
+                className: 'hermes-pv-info-note',
+                children:
+                  visionRoute.source === 'auxiliary'
+                    ? 'auxiliary vision — the session model cannot see'
+                    : visionRoute.active_source === 'session'
+                      ? 'this session'
+                      : 'config default — no live session reported yet'
+              })
             ]
           }),
           data.source_label
-            ? jsxs('span', {
-                className: 'inline-flex items-center gap-1.5 text-(--ui-text-quaternary)',
+            ? jsxs('div', {
+                className: 'hermes-pv-info-group',
                 children: [
-                  'Watching',
-                  jsx(Codicon, { name: 'eye' }),
-                  jsx('span', {
-                    className: 'font-medium text-(--ui-text-tertiary)',
-                    children: data.source_label
+                  jsx('span', { className: 'hermes-pv-info-label', children: 'Watching' }),
+                  jsxs('span', {
+                    className: 'hermes-pv-info-watch',
+                    children: [
+                      jsx(Codicon, { name: 'eye' }),
+                      jsx('span', { children: data.source_label })
+                    ]
                   })
                 ]
               })
-            : jsx('span', {
-                className: 'text-(--ui-text-quaternary)',
-                children: 'nothing watched yet'
+            : jsxs('div', {
+                className: 'hermes-pv-info-group',
+                children: [
+                  jsx('span', { className: 'hermes-pv-info-label', children: 'Watching' }),
+                  jsx('span', { className: 'hermes-pv-info-note', children: 'nothing watched yet' })
+                ]
               }),
           visionRoute.source === 'auxiliary' && visionRoute.active_model
             ? jsx('span', {
-                className: 'text-(--ui-text-quaternary)',
+                className: 'hermes-pv-info-note',
                 children: `session model ${visionRoute.active_model} cannot see — using the auxiliary vision model`
               })
             : null,
@@ -1759,9 +1774,16 @@ const CHIP_CSS = `
 .hermes-pv-eye-btn-label{position:relative;z-index:1;display:inline-block}
 .hermes-pv-eye-busy{position:relative;z-index:1;display:inline-flex;align-items:center;justify-content:center}
 .hermes-pv-subrow{display:flex;justify-content:center}
-.hermes-pv-blink-input{width:10.75rem;height:1.5rem;margin:0;padding:0 8px;border:1px solid var(--ui-stroke-secondary);border-radius:8px!important;background:color-mix(in srgb,var(--ui-text-primary) 4%,transparent)!important;color:var(--ui-text-primary)!important;font-family:inherit;font-size:0.75rem;line-height:1;outline:none;box-shadow:none;appearance:none;-webkit-appearance:none}
+.hermes-pv-blink-input{width:8rem;height:1.5rem;margin:0;padding:0 8px;border:1px solid var(--ui-stroke-secondary);border-radius:8px!important;background:color-mix(in srgb,var(--ui-text-primary) 4%,transparent)!important;color:var(--ui-text-primary)!important;font-family:inherit;font-size:0.75rem;line-height:1;outline:none;box-shadow:none;appearance:none;-webkit-appearance:none}
 .hermes-pv-blink-input::placeholder{color:var(--ui-text-quaternary)}
 .hermes-pv-blink-input:focus{border-color:color-mix(in srgb,var(--ui-accent) 55%,transparent);box-shadow:0 0 0 2px color-mix(in srgb,var(--ui-accent) 22%,transparent)}
+.hermes-pv-info{display:flex;flex-direction:column;gap:7px}
+.hermes-pv-info-group{display:flex;flex-direction:column;gap:2px;line-height:1.4}
+.hermes-pv-info-label{color:var(--ui-text-quaternary);letter-spacing:.02em}
+.hermes-pv-info-value{padding-left:9px;font-weight:500;color:var(--ui-text-tertiary);overflow-wrap:anywhere}
+.hermes-pv-info-note{padding-left:9px;color:var(--ui-text-quaternary);overflow-wrap:anywhere}
+.hermes-pv-info-watch{display:inline-flex;align-items:center;gap:6px;padding-left:9px;font-weight:500;color:var(--ui-text-tertiary)}
+.hermes-pv-info-watch .codicon{font-size:0.875rem;line-height:1;color:var(--ui-accent)}
 .hermes-pv-head-badge{display:flex;align-items:center;justify-content:center;width:26px;height:26px;flex:0 0 auto;border-radius:9px;color:var(--ui-accent);background:linear-gradient(145deg,color-mix(in srgb,var(--ui-accent) 24%,transparent),color-mix(in srgb,var(--ui-accent) 6%,transparent));box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--ui-accent) 30%,transparent);transition:box-shadow .18s ease,background .18s ease}
 .hermes-pv-head-badge .codicon{font-size:15px;line-height:1}
 .hermes-pv-head.is-live .hermes-pv-head-badge{background:linear-gradient(145deg,color-mix(in srgb,var(--ui-accent) 38%,transparent),color-mix(in srgb,var(--ui-accent) 10%,transparent));box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--ui-accent) 48%,transparent),0 0 16px -5px var(--ui-accent)}
