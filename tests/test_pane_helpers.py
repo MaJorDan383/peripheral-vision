@@ -273,10 +273,19 @@ def test_the_snapshot_tools_carry_capture_control() -> None:
     assert "if (handoffPick !== null || next === modelSnapshotsOn) {" in pane
     assert "'Capture control: User — only your buttons can take snapshots" in pane
     assert "'Capture control: Model — hand the snapshot tool to the model" in pane
-    # The injection-mode tooltips name the snapshot tool / mention source / Capture control.
-    assert "the model sees the screen only through its snapshot tool" in pane
-    assert "only while Capture control is set to Model" in pane
-    assert "or the model’s own snapshot-tool call" in pane
+    # The Capture control tooltips say the Model pick is double-gated and reaches ANY source.
+    assert "extra gate: it only works while Rides your turns is set to Capture Control" in pane
+    assert "then it may list and snapshot ANY display, window or camera, not just the watched source." in pane
+    assert "with both set it may snapshot ANY listed source, not just the watched one." in pane
+    # The injection-mode option + tooltips name Capture Control, the extra gate, and any source.
+    assert "{ value: 'tool_only', label: 'Capture Control' }" in pane
+    assert "label: 'never'" not in pane
+    assert "const INJECT_LABEL = Object.fromEntries(INJECT_MODES.map(option => [option.value, option.label]))" in pane
+    assert "the model may list and snapshot ANY source (any display, window or camera — not just the watched one)" in pane
+    assert "only while this option is picked here AND Capture control beside + is set to Model" in pane
+    assert "Two deliberate gates: a stray Model pick in the composer stays refused in every other mode" in pane
+    assert "or the model’s own snapshot-tool call" not in pane, "no model-sourced mention language left"
+    assert "the model sees the screen only through its snapshot tool" not in pane
 
 
 def test_the_blink_rate_is_a_typed_value_not_a_dropdown() -> None:
@@ -398,6 +407,17 @@ def test_the_model_info_block_is_organized_into_separate_lines() -> None:
     assert ".hermes-pv-info-value{padding-left:9px;font-weight:500;color:var(--ui-text-tertiary);overflow-wrap:anywhere}" in pane
     assert ".hermes-pv-info-note{padding-left:9px;color:var(--ui-text-quaternary);overflow-wrap:anywhere}" in pane
     assert ".hermes-pv-info-watch{display:inline-flex;align-items:center;gap:6px;padding-left:9px;font-weight:500;color:var(--ui-text-tertiary)}" in pane
+    # The sidebar communicates the model's capture gate + any-source access efficiently.
+    assert "const captureModeOn = injectMode === 'tool_only'" in pane
+    assert "const modelCaptureOn = Boolean(data.model_snapshots && data.model_snapshots.enabled)" in pane
+    assert "const injectModeLabel = INJECT_LABEL[injectMode] || injectMode" in pane
+    assert "jsx('span', { className: 'hermes-pv-info-label', children: 'Capture control' })" in pane
+    assert "? 'Model — any source'" in pane
+    assert "`Model — gated (Rides your turns is ${injectModeLabel})`" in pane
+    assert "'User — waiting for Model beside +'" in pane
+    assert "the model may list and snapshot ANY display, window or camera — not only the watched one" in pane
+    assert "extra gate: pick Capture Control under Rides your turns so the model may snapshot any source" in pane
+    assert "Capture Control mode is on; the model stays refused until Capture control beside + is set to Model" in pane
 
 
 def test_composer_snapshot_menus_show_the_pane_picker_previews() -> None:

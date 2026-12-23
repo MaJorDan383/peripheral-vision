@@ -3,6 +3,43 @@
 All notable changes to this plugin. Nothing before the first public release was published, so
 `1.0.0` covers the whole plugin as shipped.
 
+## [2.6.0] - 2026-12-23
+
+### Changed — double-gated model capture: "Capture Control" in Rides your turns
+- **"Rides your turns" has a "Capture Control" option** (value `tool_only`; it replaces the
+  old "never" label — same non-ambient sharing, now the explicit model gate). In Capture
+  Control mode no ambient descriptions ride turns; the model's `peripheral_vision_snapshot`
+  works ONLY while this option is picked in the pane **AND** Capture control beside + is set
+  to Model. Both gates are deliberate: a stray Model click in the composer in any other mode
+  (on change / every turn / on mention) is refused with `{"needs_mode": true, "mode": …}` —
+  the extra gate against accidents. The old model-sourced-mention path is removed: a tool
+  call no longer licenses `on_mention` ambient text (`on_mention` takes user-message mentions
+  only; `on_mention` tooltip updated accordingly).
+- **Model mode reaches any source, and the UI now says so.** With both gates on, the tool's
+  `action='list'` + `source_id` covers **ANY** listed display/window/camera (not just the
+  watched source; no watch is needed for an explicit id). Communication added:
+  * the "Rides your turns" **Capture Control** tooltip: no ambient sharing, ANY source, two
+    deliberate gates, stray composer Model refused elsewhere;
+  * the composer Capture control **User / Model tooltips**: the extra gate + "ANY listed
+    source, not just the watched one";
+  * the sidebar info block gains a **Capture control** group whenever either half is on:
+    `Model — any source` + "the model may list and snapshot ANY display, window or camera —
+    not only the watched one", `Model — gated (Rides your turns is <label>)` + "extra gate:
+    pick Capture Control…", or `User — waiting for Model beside +` + "the model stays
+    refused until Capture control beside + is set to Model";
+  * the tool schema description now says DOUBLE-GATED, names Capture Control mode and the
+    two gates, and states ANY listed source (not just the watched one).
+- Refusal flags: `needs_handover` (composer Capture control is User) and **`needs_mode`** (mode
+  is not Capture Control; carries `mode`). Sidebar/tooltips/README updated.
+
+### Tests
+- `tests/test_model_snapshot_tool.py`: double-gate refusals across `always`/`on_change`/
+  `on_mention`, hand-over + Capture Control success, strictly non-ambient after a tool call,
+  any-source schema text; obsolete model-sourced-mention tests removed. `test_pane_helpers.py`
+  + harness `pane.mjs` assert the Capture Control option/hints, updated tooltips and the new
+  sidebar Capture control group. Full suite green, ruff clean, `hermes plugins validate`
+  passed.
+
 ## [2.5.2] - 2026-12-23
 
 ### Changed

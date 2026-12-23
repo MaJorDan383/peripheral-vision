@@ -20,15 +20,16 @@ Rules that keep this from being a nuisance:
   * inject only as often as the chosen mode asks for — picked live in the desktop
     pane, else ``PV_VISION_INJECT_MODE``; re-sending the same reading on every
     turn is the difference between ambient awareness and a tax on every request;
-  * in ``on_mention`` the mention normally comes from the user's message, but it may
-    also come from the MODEL: its own snapshot-tool call is recorded as a model-sourced
-    mention (see ``snapshot_tool``) and licenses injection for MODEL_MENTION_TTL_S;
+  * in ``on_mention`` the mention is the user's own message pointing at the screen;
   * the model may invoke the snapshot tool itself (``peripheral_vision_snapshot``) ONLY
-    while the user has set Capture control to Model — the User/Model capsule beside the +
-    button in the composer (User is the default — a grant, never a default). In Model mode
-    the tool can also list the plugin's sources and snapshot ANY listed source (display,
-    window or camera), not just the watched one; a minimized window is restored in the
-    background without activation for that grab and minimized again;
+    under a DOUBLE gate: "Rides your turns" in the pane must be set to the Capture Control
+    mode (``tool_only``) AND Capture control beside the + button in the composer must be
+    Model (User is the default). Capture Control mode is strictly non-ambient — the model
+    receives a frame only as the result of its own snapshot request, and with the grant it
+    can list the plugin's sources and snapshot ANY listed source (display, window or
+    camera), not just the watched one. A stray Model pick in the composer while "Rides your
+    turns" is on any other mode is refused (an extra gate against accidents). A minimized
+    window is restored in the background without activation for that grab and minimized again;
   * cap the text (the docs' spill path truncates anyway) and never raise —
     a broken state file must never slow down or break a turn.
 """
@@ -64,8 +65,12 @@ MAX_DESCRIPTIONS = 3
 # always     : inject on every turn while fresh (the original behaviour)
 # on_change  : inject only when the reading differs from the last one sent in this session
 # on_mention : inject only when the user's own turn points at the screen
-# tool_only  : never ambient — for deployments that expose a live-view TOOL instead
+# tool_only  : labeled "Capture Control" in the pane — never ambient; the double-gated model
+#              mode: the snapshot tool works only while this mode is picked here AND Capture
+#              control (composer) is Model. A stray composer Model pick with any other mode is
+#              refused — that is the extra gate against accidents.
 INJECT_MODES = ("always", "on_change", "on_mention", "tool_only")
+CAPTURE_CONTROL_MODE = "tool_only"
 DEFAULT_INJECT_MODE = "on_mention"
 INJECT_MODE_ENV = "PV_VISION_INJECT_MODE"
 
@@ -81,15 +86,10 @@ RECHARGE_SECONDS = 600.0
 
 # --- the model's snapshot hand-over ---------------------------------------------------------
 # The user hands the snapshot tool over to the model by picking Model in the composer's
-# Capture control capsule (dashboard/plugin_api.py POST /model_snapshots writes this file).
+# Capture control capsule (dashboard/plugin_api.py POST /model_snapshots writes this file),
+# AND the pane's "Rides your turns" must be set to Capture Control (the double gate).
 # No file — or anything but a plain ON — means Capture control is on User: the tool refuses.
 MODEL_SNAPSHOTS_FILE = "model_snapshots"
-# Written when the model itself reaches for the screen through the snapshot tool. In
-# on_mention mode that record is the mention: the model is the source of the mention, and a
-# mention stays fresh for this long (same order as a re-anchor, so an actively looking model
-# keeps ambient context alive without the user having to say "screen" again).
-MODEL_MENTION_FILE = "model_mention.json"
-MODEL_MENTION_TTL_S = 600.0
 SNAPSHOT_TOOL_NAME = "peripheral_vision_snapshot"
 
 # on_mention: the turn has to actually point at the screen. Deliberately narrow — a mode that
@@ -216,7 +216,7 @@ def _mentions_screen(message: Any) -> bool:
     return any(re.search(pattern, text, re.IGNORECASE) for pattern in MENTION_PATTERNS)
 
 
-# --- the model's snapshot hand-over, and a model-sourced mention ---------------------------
+# --- the model's snapshot hand-over (the composer toggle; the other gate is inject mode) ----
 
 def model_snapshots_enabled() -> bool:
     """True when Capture control is set to Model — the user has handed the snapshot tool over.
@@ -229,48 +229,6 @@ def model_snapshots_enabled() -> bool:
     except OSError:
         return False
     return raw.strip().lower() in ("on", "1", "true", "yes")
-
-
-def _record_model_mention(session_id: str) -> None:
-    """Record that the model itself "mentioned" the screen — it invoked the snapshot tool.
-
-    In on_mention mode this record is a mention whose source is the model: the gate accepts
-    it for MODEL_MENTION_TTL_S without the user's message having to point at the screen."""
-    try:
-        _STATE_DIR.mkdir(parents=True, exist_ok=True)
-        path = _STATE_DIR / MODEL_MENTION_FILE
-        tmp = path.with_name(path.name + ".tmp")
-        tmp.write_text(
-            json.dumps({"session_id": session_id or "", "at": time.time()}), encoding="utf-8"
-        )
-        os.replace(tmp, path)
-    except OSError:  # pragma: no cover - defensive; a mention record must never fail a tool call
-        logger.debug("peripheral-vision: could not record the model mention", exc_info=True)
-
-
-def _model_mention_fresh(session_id: str = "", now: Optional[float] = None) -> bool:
-    """True while a recent model-sourced mention licenses on_mention injection.
-
-    A mention belongs to the session whose model made it; a record without a session id
-    matches any session. Stale or unreadable records simply do not count, and taking the
-    hand-over back stops the model's earlier mentions from mattering too."""
-    if not model_snapshots_enabled():
-        return False
-    try:
-        data = json.loads((_STATE_DIR / MODEL_MENTION_FILE).read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return False
-    if not isinstance(data, dict):
-        return False
-    try:
-        at = float(data.get("at"))
-    except (TypeError, ValueError):
-        return False
-    current = time.time() if now is None else float(now)
-    if (current - at) > MODEL_MENTION_TTL_S:
-        return False
-    recorded = str(data.get("session_id") or "")
-    return not (recorded and session_id and recorded != session_id)
 
 
 def _claim_on_change(key: str, signature: str, now: float) -> bool:
@@ -356,22 +314,20 @@ def build_context(
     if not descriptions:
         return None
 
-    if chosen == "tool_only":
-        # Nothing ambient by design. The model reaches the screen only through its own
-        # snapshot tool — and only while the user has handed that ability over.
+    if chosen == CAPTURE_CONTROL_MODE:
+        # Nothing ambient by design ("Capture Control"). The model reaches the screen only
+        # through its own snapshot tool — and only while this mode is picked here AND
+        # Capture control is set to Model in the composer (the double gate).
         _warn_once(
             "tool_only",
-            "peripheral-vision: injected mode is 'tool_only' — no ambient screen context rides "
-            "turns; the model sees the screen only via peripheral_vision_snapshot while "
-            "Capture control is set to Model",
+            "peripheral-vision: 'Rides your turns' is on Capture Control ('tool_only') — no "
+            "ambient screen context rides turns; the model sees the screen only via "
+            "peripheral_vision_snapshot while Capture control is set to Model",
         )
         return None
 
     if chosen == "on_mention" and not _mentions_screen(user_message):
-        # The mention can come from the model too: its own snapshot-tool call is recorded as
-        # a model-sourced mention (see snapshot_tool), and that licenses injection here.
-        if not _model_mention_fresh(session_id, now=now):
-            return None
+        return None
 
     stamp = time.time() if now is None else float(now)
     if chosen == "on_change":
@@ -392,37 +348,40 @@ def build_context(
 
 
 # --- the model's snapshot tool --------------------------------------------------------------
-# A live-view tool the model can invoke itself, handed over by picking Model in the
-# composer's Capture control capsule (User is the default). In Model mode it can LIST the
-# plugin's sources and SNAPSHOT either the watched source (default) or any listed source_id
-# (display, window or camera) — a running watch is only needed for the watched-source
-# default. The frame comes back as a native image part; a snapshot call also records a
-# model-sourced mention, which is what lets on_mention mode work when the model — not the
-# user's message — points at the screen. The capture backend is the same platform module the
-# watch uses, imported lazily so this half stays importable in a bare interpreter; minimized
-# windows go through capture.grab_highres (restored in the background without activation
-# for the grab, then minimized again).
+# A live-view tool the model can invoke itself, under the DOUBLE gate: the pane's "Rides your
+# turns" must be set to Capture Control AND Capture control in the composer must be Model
+# (User is the default — a grant, never a default). A stray Model pick in the composer with
+# any other mode is refused (the extra gate against accidents). With the grant the model can
+# LIST the plugin's sources and SNAPSHOT the watched source (default, needs a running watch)
+# or ANY listed source_id (display, window or camera — no watch needed). Capture Control mode
+# is strictly non-ambient: a frame reaches the model only as the result of its own snapshot
+# call. The capture backend is the same platform module the watch uses, imported lazily so
+# this half stays importable in a bare interpreter; minimized windows go through
+# capture.grab_highres (restored in the background without activation for the grab, then
+# minimized again).
 
 SNAPSHOT_TOOL_SCHEMA = {
     "name": SNAPSHOT_TOOL_NAME,
     "description": (
-        "Peripheral Vision live view — see the user's screen sources as native images. Works "
-        "only while the user has set Capture control to Model (the User/Model switch beside "
-        "the + button in the composer; User is the default) — a refusal says so. "
+        "Peripheral Vision live view — see the user's screen sources as native images. "
+        "DOUBLE-GATED: it works only while the user has BOTH set 'Rides your turns' to "
+        "Capture Control in the Peripheral Vision sidebar AND set Capture control to Model "
+        "beside the + button in the composer (two deliberate gates — Capture control=Model "
+        "alone is NOT enough; a refusal names which gate is missing). Capture Control mode "
+        "is strictly non-ambient: you receive an image only as the result of this tool's "
+        "action='snapshot' call, never pushed into a turn. "
         "\naction='snapshot' (the default) takes a fresh frame, returned at up to 1400 px on "
         "the long edge (PV_MODEL_SNAP_MAX_EDGE): with no source_id it captures the source the "
         "user is watching (a running watch is required); with a source_id from action='list' "
-        "it captures THAT display, application window or camera — no watch needed. A "
-        "minimized window is restored in the background without activation for the grab and "
-        "minimized again; background windows are captured at their own full size, not from a "
-        "preview. Optionally crop with rect (fractions 0..1, x/y from the top-left) to zoom "
-        "into a region at native detail.\naction='list' returns the capturable sources "
-        "(id, kind, label, size; windows also exe/minimized/foreground; the watched one is "
-        "marked) without capturing anything — call it first when the user names a window or "
-        "you need something other than the watched source. "
-        "\nIn the 'on mention' sharing mode, calling this tool with action='snapshot' counts "
-        "as your own mention of the screen: the latest description then keeps riding turns "
-        "for a while without the user having to mention it."
+        "it captures THAT display, application window or camera — ANY listed source, not just "
+        "the watched one, and no watch is needed. A minimized window is restored in the "
+        "background without activation for the grab and minimized again; background windows "
+        "are captured at their own full size, not from a preview. Optionally crop with rect "
+        "(fractions 0..1, x/y from the top-left) to zoom into a region at native detail."
+        "\naction='list' returns the capturable sources (id, kind, label, size; windows also "
+        "exe/minimized/foreground; the watched one is marked) without capturing anything — "
+        "call it first when the user names a window or you need something other than the "
+        "watched source."
     ),
     "parameters": {
         "type": "object",
@@ -705,14 +664,16 @@ def _snapshot_list_result() -> str:
 
 
 def snapshot_tool(args: Any = None, session_id: str = "", **_: Any) -> Any:
-    """The model-facing Peripheral Vision tool: list sources or snapshot one — Model mode only.
+    """The model-facing Peripheral Vision tool: list sources or snapshot one — double-gated.
 
-    Permission is the user's Capture control setting ('Model') — User (the default) refuses
-    both actions. ``action='list'`` enumerates sources; ``action='snapshot'`` captures the
-    watched source (no source_id; needs a running watch) or any listed ``source_id`` (no watch
-    needed — the hand-over itself is the grant). A snapshot records a model-sourced mention,
-    so on_mention mode lets the model be the one pointing at the screen. Refusals are plain
-    ``{error}`` JSON that say what is missing."""
+    It works only when the pane's "Rides your turns" is set to Capture Control (``tool_only``)
+    AND the user's Capture control (composer) is Model — User (the default) refuses both
+    actions, and a stray Model pick in the composer refuses while the mode is anything else.
+    ``action='list'`` enumerates sources (metadata only, no pixels); ``action='snapshot'``
+    captures the watched source (no source_id; needs a running watch) or ANY listed
+    ``source_id`` (no watch needed). Capture Control mode is strictly non-ambient. Refusals
+    are plain ``{error}`` JSON that say which gate is missing (``needs_handover`` for the
+    composer toggle, ``needs_mode`` for the sidebar mode)."""
     payload = args if isinstance(args, dict) else {}
     if not model_snapshots_enabled():
         return _tool_error(
@@ -721,15 +682,23 @@ def snapshot_tool(args: Any = None, session_id: str = "", **_: Any) -> Any:
             "composer, then call this tool again.",
             needs_handover=True,
         )
+    mode = inject_mode()
+    if mode != CAPTURE_CONTROL_MODE:
+        return _tool_error(
+            "Capture is double-gated: 'Rides your turns' in the Peripheral Vision sidebar is "
+            f"set to {mode!r}, not 'Capture Control'. Capture control in the composer says "
+            "Model, but the snapshot tool only works while 'Rides your turns' is ALSO set to "
+            "Capture Control (the extra gate against an accidental Model pick). Ask the user "
+            "to pick 'Capture Control' in the Peripheral Vision pane and call this tool again.",
+            needs_mode=True,
+            mode=mode,
+        )
     action = str(payload.get("action") or "snapshot").strip().lower()
     if action not in ("snapshot", "list"):
         return _tool_error("action must be 'snapshot' (the default) or 'list'")
     if action == "list":
         return _snapshot_list_result()
 
-    # The model reaching for the screen is itself a mention: record it before the capture,
-    # so even a capture that fails still leaves the model as the mention's source.
-    _record_model_mention(str(session_id or ""))
     rect, rect_error = _parse_rect(payload.get("rect"))
     if rect_error:
         return _tool_error(rect_error)

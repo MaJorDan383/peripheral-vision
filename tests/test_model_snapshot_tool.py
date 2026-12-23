@@ -1,10 +1,10 @@
-"""The model's own snapshot tool: hand-over gate, capture result, and the model-sourced mention.
+"""The model's own snapshot tool: double gate, capture result, no ambient push.
 
-The tool is the snapshot ability handed to the model: it works only while the user's
-Capture control set to Model (POST /model_snapshots in the backend) is on, snapshots the source
-the watch is watching, and returns the frame as a native image part. Invoking it records a
-model-sourced mention, which is what lets on_mention mode work when the model — not the
-user's message — points at the screen.
+The tool is the snapshot ability handed to the model: it works only while the pane's
+"Rides your turns" is Capture Control (mode tool_only) AND the user's Capture control
+(POST /model_snapshots in the backend) is Model. A stray composer Model pick in any other
+mode is refused — the extra gate against accidents. With both set it can list sources and
+snapshot any of them; Capture Control mode never pushes ambient content.
 
 No camera, no real capture: _model_snapshot_capture is replaced with a PIL fixture.
 """
@@ -64,8 +64,17 @@ def _write_status(state: Path, payload: object) -> None:
     (state / "status.json").write_text(json.dumps(payload), encoding="utf-8")
 
 
-def _hand_over(state: Path, on: bool = True) -> None:
+def _set_mode(state: Path, mode: str) -> None:
+    """The pane's "Rides your turns" pick (state file) — tool_only is Capture Control."""
+    (state / "inject_mode").write_text(mode + "\n", encoding="utf-8")
+
+
+def _hand_over(state: Path, on: bool = True, mode: str = "tool_only") -> None:
+    """Capture control = Model plus the matching mode (Capture Control by default — the two
+    gates). Pass another mode to exercise the extra gate."""
     (state / "model_snapshots").write_text("on\n" if on else "off\n", encoding="utf-8")
+    if on:
+        _set_mode(state, mode)
 
 
 def _error_of(result: object) -> dict:
@@ -117,6 +126,7 @@ def test_the_backend_toggle_hands_the_ability_over(state: Path, fake_capture) ->
     assert result["model_snapshots"] == {"enabled": True}
     assert (state / "model_snapshots").read_text(encoding="utf-8").strip() == "on"
     assert cv.model_snapshots_enabled() is True
+    _set_mode(state, "tool_only")  # the second half of the double gate: Capture Control
 
     _write_status(state, _status())
     shot = cv.snapshot_tool({}, session_id="s1")
@@ -206,7 +216,7 @@ def test_a_bad_rect_is_refused_not_ignored(state: Path, fake_capture) -> None:
     assert fake_capture == []
 
 
-def test_capture_failure_is_reported_and_still_counts_as_a_mention(
+def test_capture_failure_is_reported(
     state: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     _hand_over(state)
@@ -219,58 +229,58 @@ def test_capture_failure_is_reported_and_still_counts_as_a_mention(
     payload = _error_of(cv.snapshot_tool({}, session_id="s1"))
     assert payload.get("capture_failed") is True
     assert "minimized" in payload["error"]
-    assert cv._model_mention_fresh("s1"), "the model still reached for the screen"
 
 
-# --- the model as the source of the mention -------------------------------------------------
+# --- the extra gate: Capture Control mode is required as well as the composer hand-over ----
 
 
-def test_on_mention_accepts_a_model_sourced_mention(state: Path) -> None:
+def test_a_handover_alone_is_not_enough_without_capture_control_mode(
+    state: Path, fake_capture
+) -> None:
+    """An accidental Capture control=Model pick in the composer is harmless while "Rides your
+    turns" is on any other mode: the tool refuses and names the missing gate."""
+    _hand_over(state, mode="on_mention")  # the default mode
+    _write_status(state, _status())
+    payload = _error_of(cv.snapshot_tool({"action": "list"}, session_id="s1"))
+    assert payload.get("needs_mode") is True
+    assert payload.get("mode") == "on_mention"
+    assert payload.get("needs_handover") is None
+    assert "Capture Control" in payload["error"] and "Rides your turns" in payload["error"]
+    assert fake_capture == []
+
+
+def test_every_other_mode_refuses_even_with_model_selected(state: Path, fake_capture) -> None:
+    _write_status(state, _status())
+    for mode in ("always", "on_change", "on_mention"):
+        _hand_over(state, mode=mode)
+        payload = _error_of(cv.snapshot_tool({}, session_id="s1"))
+        assert payload.get("needs_mode") is True, mode
+        assert payload.get("mode") == mode
+    assert fake_capture == [], "a refused gate must never touch the capture backend"
+
+
+def test_capture_control_mode_plus_model_hands_the_tool_over(state: Path, fake_capture) -> None:
+    _hand_over(state)  # tool_only = Capture Control mode + Capture control = Model
+    _write_status(state, _status())
+    shot = cv.snapshot_tool({}, session_id="s1")
+    assert isinstance(shot, dict) and shot["_multimodal"] is True
+    assert len(fake_capture) == 1
+
+
+def test_capture_control_mode_stays_strictly_non_ambient_after_a_tool_call(
+    state: Path, fake_capture
+) -> None:
+    """The model gets an image only from its own snapshot call — in Capture Control mode no
+    ambient text rides turns, before or after the call, and a tool call never licenses the
+    on_mention mode either."""
     _hand_over(state)
     _write_status(state, _status())
-    assert cv.build_context(mode="on_mention", session_id="s1", user_message="carry on") is None
-
-    cv._record_model_mention("s1")
-    text = cv.build_context(mode="on_mention", session_id="s1", user_message="carry on")
-    assert text and DESC in text
-    # Someone else's session does not inherit the mention.
-    assert cv.build_context(mode="on_mention", session_id="s2", user_message="carry on") is None
-
-
-def test_a_model_mention_expires(state: Path) -> None:
-    _hand_over(state)
-    _write_status(state, _status())
-    cv._record_model_mention("s1")
-    stale = time.time() + cv.MODEL_MENTION_TTL_S + 1
-    assert cv.build_context(stale, mode="on_mention", session_id="s1", user_message="carry on") is None
-
-
-def test_taking_the_handover_back_revokes_a_fresh_model_mention(state: Path) -> None:
-    """The mention is the model's only while it holds the tool; revoke the hand-over and a
-    still-fresh mention stops licensing on_mention injection."""
-    _hand_over(state)
-    _write_status(state, _status())
-    cv._record_model_mention("s1")
-    assert cv._model_mention_fresh("s1")
-    _hand_over(state, on=False)
-    assert not cv._model_mention_fresh("s1")
-    assert cv.build_context(mode="on_mention", session_id="s1", user_message="carry on") is None
-
-
-def test_the_snapshot_tool_is_what_records_the_mention(state: Path, fake_capture) -> None:
-    """End to end: the model calls the tool, then a later on_mention turn may carry the reading."""
-    _hand_over(state)
-    _write_status(state, _status())
+    assert cv.build_context(mode="tool_only", session_id="s9", user_message="look at my screen") is None
     cv.snapshot_tool({}, session_id="s9")
-    assert cv._model_mention_fresh("s9")
-    text = cv.build_context(mode="on_mention", session_id="s9", user_message="and now?")
+    assert cv.build_context(mode="tool_only", session_id="s9", user_message="look at my screen") is None
+    assert cv.build_context(mode="on_mention", session_id="s9", user_message="carry on") is None
+    text = cv.build_context(mode="on_mention", session_id="s9", user_message="look at my screen")
     assert text and DESC in text
-
-
-def test_a_refused_call_does_not_create_a_mention(state: Path, fake_capture) -> None:
-    _write_status(state, _status())
-    _error_of(cv.snapshot_tool({}, session_id="s1"))  # hand-over off
-    assert not cv._model_mention_fresh("s1")
 
 
 # --- registration ---------------------------------------------------------------------------
@@ -367,7 +377,6 @@ def test_list_requires_capture_control_model(state: Path) -> None:
     payload = _error_of(cv.snapshot_tool({"action": "list"}, session_id="s1"))
     assert payload.get("needs_handover") is True
     assert "Capture control" in payload["error"]
-    assert not cv._model_mention_fresh("s1"), "a refused list must not create a mention"
 
 
 def test_list_returns_the_sources_with_the_watched_one_marked(state: Path, monkeypatch) -> None:
@@ -389,7 +398,6 @@ def test_list_returns_the_sources_with_the_watched_one_marked(state: Path, monke
     assert by_id["monitor-0"].get("primary") is True
     assert by_id["window-42"]["minimized"] is True and by_id["window-42"]["exe"] == "notepad.exe"
     assert by_id["camera-0"]["default"] is True
-    assert not cv._model_mention_fresh("s1"), "listing sources is metadata only, no mention"
 
 
 def test_a_list_failure_is_reported_as_json(state: Path, monkeypatch) -> None:
@@ -426,7 +434,6 @@ def test_snapshot_with_a_source_id_works_without_any_watch(state: Path, monkeypa
     assert "Latest description" not in text, "no stored description applies to a non-watched source"
     assert shot["meta"]["source_id"] == "window-42" and shot["meta"]["kind"] == "window"
     assert shot["meta"]["watched"] is False
-    assert cv._model_mention_fresh("s1")
 
 
 def test_an_unknown_source_id_is_refused_with_a_pointer_to_list(state: Path, monkeypatch) -> None:
@@ -512,22 +519,24 @@ def test_the_tool_schema_advertises_list_and_source_id() -> None:
     assert "source_id" in props and "rect" in props
     desc = schema["description"]
     assert "Capture control to Model" in desc
+    assert "Capture Control" in desc and "Rides your turns" in desc
+    assert "DOUBLE-GATED" in desc and "not just the watched one" in desc
+    assert "counts as your own mention" not in desc
     assert "action='list'" in desc and "source_id" in desc
-    assert "no watch needed" in desc and "minimized window is restored in the background" in desc
+    assert "no watch is needed" in desc and "minimized window is restored in the background" in desc
 
 
 # --- "on mention" strictness: awareness via the tool, images only on request ---------------
 
 
-def test_model_mode_never_pushes_an_image_only_the_request_returns_one(state: Path, monkeypatch) -> None:
-    """On_mention context is text only (descriptions). No image reaches the model unless it
-    calls action='snapshot'; action='list' is JSON metadata with no pixels."""
+def test_capture_control_mode_never_pushes_an_image_only_the_request_returns_one(
+    state: Path, monkeypatch
+) -> None:
+    """Capture Control context is text only; no image reaches the model unless it calls
+    action='snapshot', and action='list' is metadata JSON with no pixels."""
     _hand_over(state)
     _write_status(state, _status())
-    cv._record_model_mention("s1")
-    injected = cv.build_context(mode="on_mention", session_id="s1", user_message="carry on")
-    assert isinstance(injected, str) and DESC in injected
-    assert "data:image" not in injected and "image_url" not in injected
+    assert cv.build_context(mode="tool_only", session_id="s1", user_message="carry on") is None
 
     fake = _sources_fixture()
     monkeypatch.setattr(cv, "_tool_list_sources", fake.list_sources)
@@ -538,22 +547,24 @@ def test_model_mode_never_pushes_an_image_only_the_request_returns_one(state: Pa
     monkeypatch.setattr(cv, "_model_snapshot_capture", lambda source: (_image(), ""))
     shot = cv.snapshot_tool({"source_id": "window-42"}, session_id="s1")
     assert isinstance(shot, dict) and shot["content"][1]["type"] == "image_url"
+    assert cv.build_context(mode="on_mention", session_id="s1", user_message="carry on") is None
 
 
-def test_the_model_sourced_mention_only_opens_the_on_mention_gate(state: Path) -> None:
-    """The model's snapshot call counts as a mention ONLY in on_mention mode: tool_only stays
-    strictly non-ambient, and always / on_change keep their own rules."""
-    _hand_over(state)
+def test_other_modes_keep_their_own_ambient_rules(state: Path) -> None:
+    """Capture Control mode's extra gate only gates the tool; ambient modes keep their own
+    rules (always, on_change, on_mention — the latter with user mentions only)."""
+    _hand_over(state, mode="always")
     _write_status(state, _status())
-    cv._record_model_mention("s1")
-    assert cv.build_context(mode="tool_only", session_id="s1", user_message="look at my screen") is None
     always = cv.build_context(mode="always", session_id="s1", user_message="carry on")
     assert always and DESC in always
     cv.reset_injection_state()
     first = cv.build_context(mode="on_change", session_id="s1", user_message="carry on")
     assert first and DESC in first
     again = cv.build_context(mode="on_change", session_id="s1", user_message="carry on")
-    assert again is None, "an unchanged reading is not re-sent because of a model mention"
+    assert again is None
+    assert cv.build_context(mode="on_mention", session_id="s1", user_message="carry on") is None
+    mentioned = cv.build_context(mode="on_mention", session_id="s1", user_message="look at my screen")
+    assert mentioned and DESC in mentioned
 
 
 def test_a_virtual_camera_source_id_is_refused_for_the_model(state: Path, monkeypatch) -> None:

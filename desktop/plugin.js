@@ -140,20 +140,23 @@ const KIND_LABEL = { monitor: 'Display', window: 'Window', camera: 'Camera' }
 
 // When a fresh reading rides a turn — the same four modes the agent half knows, ordered
 // everyday-first. The labels are the user's words; the tooltip carries the full sentence.
+// The last one (value `tool_only`, shown as "Capture Control") is the double-gated model
+// mode: nothing ambient rides turns; the snapshot tool works only while this is picked here
+// AND Capture control in the composer is Model (an accidental Model pick elsewhere refuses).
 const INJECT_MODES = [
   { value: 'on_change', label: 'on change' },
   { value: 'always', label: 'every turn' },
   { value: 'on_mention', label: 'on mention' },
-  { value: 'tool_only', label: 'never' }
+  { value: 'tool_only', label: 'Capture Control' }
 ]
+const INJECT_LABEL = Object.fromEntries(INJECT_MODES.map(option => [option.value, option.label]))
 const INJECT_HINT = {
   on_change:
     'a fresh reading rides a turn only when the screen changed since the last one sent (re-anchored every 10 minutes)',
   always: 'every turn while the reading is fresh',
-  on_mention:
-    'only when your message — or the model’s own snapshot-tool call — points at the screen, e.g. “look at my screen”',
+  on_mention: 'only when your message points at the screen, e.g. “look at my screen”',
   tool_only:
-    'never ambient — the model sees the screen only through its snapshot tool, and only while Capture control is set to Model'
+    'no ambient sharing — the model may list and snapshot ANY source (any display, window or camera — not just the watched one) through its snapshot tool, and only while this option is picked here AND Capture control beside + is set to Model. Two deliberate gates: a stray Model pick in the composer stays refused in every other mode'
 }
 // Where the current value comes from, named so the tooltip can say it.
 const INJECT_SOURCE = {
@@ -873,7 +876,7 @@ function SnapshotTools({ ctx }) {
             {
               label: modelSnapshotsOn
                 ? 'Capture control: User — only your buttons can take snapshots (click to take the ability back from the model).'
-                : 'Capture control: User — only your buttons can take snapshots; the model is refused.',
+                : 'Capture control: User — only your buttons can take snapshots; the model is refused in every mode (Model also needs Rides your turns = Capture Control).',
               children: jsx('button', {
                 type: 'button',
                 'aria-pressed': !modelSnapshotsOn,
@@ -892,8 +895,8 @@ function SnapshotTools({ ctx }) {
             Tip,
             {
               label: modelSnapshotsOn
-                ? 'Capture control: Model — the model holds the snapshot tool and may snapshot the watched source itself.'
-                : 'Capture control: Model — hand the snapshot tool to the model: it may snapshot the watched source on its own.',
+                ? 'Capture control: Model — the snapshot tool is handed to the model, but it only works while Rides your turns is set to Capture Control; then it may list and snapshot ANY display, window or camera, not just the watched source.'
+                : 'Capture control: Model — hand the snapshot tool to the model (extra gate: it only works while Rides your turns is set to Capture Control); with both set it may snapshot ANY listed source, not just the watched one.',
               children: jsx('button', {
                 type: 'button',
                 'aria-pressed': modelSnapshotsOn,
@@ -1127,6 +1130,12 @@ function PeripheralVisionPane({ ctx }) {
   const injectState = data.inject_mode || null
   const injectMode = injectPick || (injectState && injectState.mode) || 'on_mention'
   const injectOrigin = injectPick ? 'pane' : (injectState && injectState.source) || 'default'
+  // The double gate for the model's snapshot tool: "Rides your turns" must be Capture Control
+  // (mode tool_only) AND the composer's Capture control must be Model. Shown in the info block
+  // when either half is on, so a stray composer Model pick is visibly gated in the sidebar.
+  const captureModeOn = injectMode === 'tool_only'
+  const modelCaptureOn = Boolean(data.model_snapshots && data.model_snapshots.enabled)
+  const injectModeLabel = INJECT_LABEL[injectMode] || injectMode
   // The blink rate — input draft > pane pick > backend state > the 5-second default.
   const intervalState = data.interval || null
   const intervalMs = intervalPick || (intervalState ? String(intervalState.ms) : '5000')
@@ -1478,6 +1487,32 @@ function PeripheralVisionPane({ ctx }) {
                   jsx('span', { className: 'hermes-pv-info-note', children: 'nothing watched yet' })
                 ]
               }),
+          modelCaptureOn || captureModeOn
+            ? jsxs('div', {
+                className: 'hermes-pv-info-group',
+                children: [
+                  jsx('span', { className: 'hermes-pv-info-label', children: 'Capture control' }),
+                  jsx('span', {
+                    className: 'hermes-pv-info-value',
+                    children:
+                      modelCaptureOn && captureModeOn
+                        ? 'Model — any source'
+                        : modelCaptureOn
+                          ? `Model — gated (Rides your turns is ${injectModeLabel})`
+                          : 'User — waiting for Model beside +'
+                  }),
+                  jsx('span', {
+                    className: 'hermes-pv-info-note',
+                    children:
+                      modelCaptureOn && captureModeOn
+                        ? 'the model may list and snapshot ANY display, window or camera — not only the watched one'
+                        : modelCaptureOn
+                          ? 'extra gate: pick Capture Control under Rides your turns so the model may snapshot any source'
+                          : 'Capture Control mode is on; the model stays refused until Capture control beside + is set to Model'
+                  })
+                ]
+              })
+            : null,
           visionRoute.source === 'auxiliary' && visionRoute.active_model
             ? jsx('span', {
                 className: 'hermes-pv-info-note',
