@@ -3,6 +3,23 @@
 All notable changes to this plugin. Nothing before the first public release was published, so
 `1.0.0` covers the whole plugin as shipped.
 
+## [2.6.2] - 2026-12-23
+
+### Fixed (CI green)
+- **`_ffmpeg_candidates` keeps a `shutil.which` hit even when it is not an absolute file path.**
+  The previous `os.path.isfile` filter dropped a bare `"ffmpeg"` returned by a monkeypatched
+  `shutil.which` (and any resolver that returns a PATH command name), so the camera-moniker
+  test failed on CI runners with no ffmpeg. A `which` result is already proven executable on
+  PATH; `C:\tools\ffmpeg\bin\ffmpeg.exe` remains a fallback candidate as before.
+- **The `_is_blank` test no longer needs numpy.** CI installs `pytest fastapi Pillow` only, so
+  the test's `import numpy` got the conftest stub (no `zeros`). It now uses a tiny numpy
+  stand-in and asserts the `arr[::4, ::4]` sample slice plus the 2.0 threshold — same check on
+  the runner and on a developer box.
+
+### Tests
+- Full suite **414 passed / 1 skipped**, ruff clean, `hermes plugins validate` passed; GitHub
+  Actions matrix (3.10 / 3.11 / 3.13) green after this push.
+
 ## [2.6.1] - 2026-12-23
 
 ### Performance

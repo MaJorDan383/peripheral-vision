@@ -1014,14 +1014,48 @@ def test_release_if_preview_only_closes_a_preview_handle(probe) -> None:
     cw._CAM_HANDLE.update({"cap": None, "index": -1, "preview": False})
 
 
-def test_blank_window_check_samples_a_strided_view(probe) -> None:
+def test_blank_window_check_samples_a_strided_view(probe, monkeypatch) -> None:
     """_is_blank used full-frame np.std on every PrintWindow result; it now checks a strided
-    sample (same 2.0 threshold) — blank frames still blank, real content still content."""
-    import numpy as np
+    sample (same 2.0 threshold). Proven with a tiny numpy stand-in so CI (no numpy installed)
+    runs the same check: the slice must be arr[::4, ::4] and the 2.0 threshold must hold."""
+    class _Sample:
+        def __init__(self, std):
+            self._std = std
+            self.size = 1
 
-    blank = np.zeros((480, 640, 3), dtype=np.uint8)
-    assert cw._is_blank(blank) is True
-    content = np.zeros((480, 640, 3), dtype=np.uint8)
-    content[100:300, 100:300] = 200
-    assert cw._is_blank(content) is False
-    assert cw._is_blank(np.zeros((0, 0, 3), dtype=np.uint8)) is True
+        def std(self):
+            return self._std
+
+    class _Arr:
+        def __init__(self, std, size=1):
+            self._std = std
+            self.size = size
+            self.slices = []
+
+        def __getitem__(self, key):
+            self.slices.append(key)
+            return _Sample(self._std)
+
+    class _NumpyStub:
+        def __init__(self):
+            self.arr = None
+
+        def asarray(self, _img):
+            return self.arr
+
+    stub = _NumpyStub()
+    monkeypatch.setattr(cw, "np", stub)
+
+    blank = _Arr(0.0)
+    stub.arr = blank
+    assert cw._is_blank(object()) is True
+    assert blank.slices == [(slice(None, None, 4), slice(None, None, 4))], blank.slices
+
+    content = _Arr(9.0)
+    stub.arr = content
+    assert cw._is_blank(object()) is False
+
+    empty = _Arr(0.0, size=0)
+    stub.arr = empty
+    assert cw._is_blank(object()) is True
+    assert empty.slices == [], "an empty frame answers before slicing"

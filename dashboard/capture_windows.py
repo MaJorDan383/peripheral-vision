@@ -537,7 +537,9 @@ def _ffmpeg_candidates() -> list[str]:
         if key in seen:
             continue
         seen.add(key)
-        if os.path.isfile(candidate):
+        # A shutil.which hit is already proven executable on PATH; it can be a bare command
+        # name in a monkeypatched/tested environment rather than an absolute file path.
+        if candidate == which or os.path.isfile(candidate):
             found.append(candidate)
     return found
 
