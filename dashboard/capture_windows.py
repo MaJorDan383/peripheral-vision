@@ -974,23 +974,175 @@ def list_monitors() -> list[dict[str, Any]]:
     return monitors
 
 
+# pid -> (when looked up, exe basename). /sources is polled every 5 s while a picker is open,
+# and each window row used to OpenProcess + QueryFullProcessImageNameW again on every poll.
+# A short TTL keeps exe labels fresh (a pid can be reused) while removing the repeated opens.
+_WINDOW_EXE_CACHE: dict[int, tuple[float, str]] = {}
+_WINDOW_EXE_TTL_S = 20.0
+_WINDOW_EXE_CACHE_MAX = 256
+
+
 def _window_exe(pid: int) -> str:
-    """Executable name of a window's process, for a readable label."""
+    """Executable name of a window's process, for a readable label (cached briefly per pid)."""
+    try:
+        pid = int(pid)
+    except (TypeError, ValueError):
+        return ""
+    if pid <= 0:
+        return ""
+    now = time.time()
+    hit = _WINDOW_EXE_CACHE.get(pid)
+    if hit is not None and (now - hit[0]) < _WINDOW_EXE_TTL_S:
+        return hit[1]
+    exe = ""
     try:
         kernel32 = ctypes.windll.kernel32
-        handle = kernel32.OpenProcess(0x1000, False, int(pid))
-        if not handle:
-            return ""
-        try:
-            size = ctypes.c_ulong(4096)
-            buf = ctypes.create_unicode_buffer(size.value)
-            if kernel32.QueryFullProcessImageNameW(handle, 0, buf, ctypes.byref(size)):
-                return os.path.basename(buf.value)
-        finally:
-            kernel32.CloseHandle(handle)
+        handle = kernel32.OpenProcess(0x1000, False, pid)
+        if handle:
+            try:
+                size = ctypes.c_ulong(4096)
+                buf = ctypes.create_unicode_buffer(size.value)
+                if kernel32.QueryFullProcessImageNameW(handle, 0, buf, ctypes.byref(size)):
+                    exe = os.path.basename(buf.value)
+            finally:
+                kernel32.CloseHandle(handle)
     except Exception:
-        return ""
-    return ""
+        exe = ""
+    if len(_WINDOW_EXE_CACHE) >= _WINDOW_EXE_CACHE_MAX:
+        try:
+            oldest = min(_WINDOW_EXE_CACHE, key=lambda key: _WINDOW_EXE_CACHE[key][0])
+            _WINDOW_EXE_CACHE.pop(oldest, None)
+        except Exception:
+            _WINDOW_EXE_CACHE.clear()
+    _WINDOW_EXE_CACHE[pid] = (now, exe)
+    return exe
+
+
+def _window_info(h: int, own_pid: int, thumb_hwnd: int) -> Optional[dict[str, Any]]:
+    """The watchable source dict for one top-level hwnd, or None when it does not qualify.
+
+    Shared by list_windows (the EnumWindows sweep) and window_source (a single pick resolved
+    by hwnd without sweeping every window — /preview and /snap/start used to re-enumerate the
+    whole desktop just to look up one window-<hwnd> id).
+    """
+    try:
+        user32 = ctypes.windll.user32
+        if h == thumb_hwnd or not user32.IsWindowVisible(ctypes.c_void_p(h)):
+            return None
+        pid = ctypes.c_ulong(0)
+        user32.GetWindowThreadProcessId(ctypes.c_void_p(h), ctypes.byref(pid))
+        if int(pid.value) == own_pid:
+            return None
+        length = user32.GetWindowTextLengthW(ctypes.c_void_p(h))
+        if length <= 0:
+            return None
+        buf = ctypes.create_unicode_buffer(length + 2)
+        user32.GetWindowTextW(ctypes.c_void_p(h), buf, length + 2)
+        title = buf.value.strip()
+        if not title:
+            return None
+        ex_style = 0
+        for getter in ("GetWindowLongPtrW", "GetWindowLongW"):
+            try:
+                fn = getattr(user32, getter)
+                ex_style = int(fn(ctypes.c_void_p(h), -20))
+                break
+            except Exception:
+                continue
+        if ex_style & 0x00000080:
+            return None
+        if _is_cloaked(h):
+            return None
+        minimized = bool(user32.IsIconic(ctypes.c_void_p(h)))
+        rect = _window_rect(h)
+        if minimized:
+            rect = _restored_rect(h) or rect
+        if not rect:
+            return None
+        left, top, right, bottom = rect
+        width, height = right - left, bottom - top
+        if width < 120 or height < 90:
+            return None
+        cls = ctypes.create_unicode_buffer(256)
+        user32.GetClassNameW(ctypes.c_void_p(h), cls, 256)
+        entry = {
+            "id": f"window-{h}",
+            "kind": "window",
+            "hwnd": h,
+            "title": title[:120],
+            "class": cls.value,
+            "exe": _window_exe(int(pid.value)),
+            "pid": int(pid.value),
+            "x": left, "y": top, "width": width, "height": height,
+            "minimized": minimized,
+            "foreground": h == int(user32.GetForegroundWindow() or 0),
+        }
+        _decorate_window(entry)
+        return entry
+    except Exception:
+        return None
+
+
+def _decorate_window(entry: dict[str, Any]) -> dict[str, Any]:
+    """Human label + badge from a window entry; returns the same dict for convenience."""
+    app = entry.get("exe") or entry.get("class") or "window"
+    entry["label"] = f"{app} — {entry.get('title', '')}"
+    entry["badge"] = "minimized" if entry.get("minimized") else ("front" if entry.get("foreground") else "background")
+    return entry
+
+
+def window_source(hwnd: int) -> Optional[dict[str, Any]]:
+    """One watchable window source by hwnd — no EnumWindows sweep (see _window_info)."""
+    try:
+        user32 = ctypes.windll.user32
+        user32.SetProcessDPIAware()
+        if not user32.IsWindow(ctypes.c_void_p(int(hwnd))):
+            return None
+    except Exception:
+        return None
+    import shared_state
+    thumb_hwnd = int(shared_state.THUMB_HOST.get("hwnd") or 0)
+    return _window_info(int(hwnd), os.getpid(), thumb_hwnd)
+
+
+def list_windows(limit: int = 150) -> list[dict[str, Any]]:
+    """Top-level application windows, in z-order, that can be watched in the background."""
+    windows: list[dict[str, Any]] = []
+    try:
+        user32 = ctypes.windll.user32
+        user32.SetProcessDPIAware()
+    except Exception:
+        return windows
+
+    own_pid = os.getpid()
+    seen: set[int] = set()
+
+    # Read from shared_state so test monkeypatches on plugin_api._THUMB_HOST
+    # (which is shared_state.THUMB_HOST) propagate here at call time.
+    import shared_state
+    thumb_host = shared_state.THUMB_HOST
+
+    try:
+        enum_proc = ctypes.WINFUNCTYPE(ctypes.c_bool, ctypes.c_void_p, ctypes.c_void_p)
+
+        def _cb(hwnd, _lparam) -> bool:
+            try:
+                h = int(hwnd)
+                if h in seen or len(windows) >= limit:
+                    return True
+                seen.add(h)
+                entry = _window_info(h, own_pid, int(thumb_host.get("hwnd") or 0))
+                if entry is not None:
+                    windows.append(entry)
+            except Exception:
+                return True
+            return True
+
+        user32.EnumWindows(enum_proc(_cb), 0)
+    except Exception:
+        return windows
+
+    return windows
 
 
 def _window_rect(hwnd: int) -> Optional[tuple[int, int, int, int]]:
@@ -1034,99 +1186,6 @@ def _is_cloaked(hwnd: int) -> bool:
         return bool(ok == 0 and value.value)
     except Exception:
         return False
-
-
-def list_windows(limit: int = 150) -> list[dict[str, Any]]:
-    """Top-level application windows, in z-order, that can be watched in the background."""
-    windows: list[dict[str, Any]] = []
-    try:
-        user32 = ctypes.windll.user32
-        user32.SetProcessDPIAware()
-    except Exception:
-        return windows
-
-    own_pid = os.getpid()
-    seen: set[int] = set()
-
-    # Read from shared_state so test monkeypatches on plugin_api._THUMB_HOST
-    # (which is shared_state.THUMB_HOST) propagate here at call time.
-    import shared_state
-    thumb_host = shared_state.THUMB_HOST
-
-    try:
-        enum_proc = ctypes.WINFUNCTYPE(ctypes.c_bool, ctypes.c_void_p, ctypes.c_void_p)
-
-        def _cb(hwnd, _lparam) -> bool:
-            try:
-                h = int(hwnd)
-                if h in seen or len(windows) >= limit:
-                    return True
-                seen.add(h)
-                if not user32.IsWindowVisible(ctypes.c_void_p(h)):
-                    return True
-                pid = ctypes.c_ulong(0)
-                user32.GetWindowThreadProcessId(ctypes.c_void_p(h), ctypes.byref(pid))
-                if h == int(thumb_host.get("hwnd") or 0) or int(pid.value) == own_pid:
-                    return True
-                length = user32.GetWindowTextLengthW(ctypes.c_void_p(h))
-                if length <= 0:
-                    return True
-                buf = ctypes.create_unicode_buffer(length + 2)
-                user32.GetWindowTextW(ctypes.c_void_p(h), buf, length + 2)
-                title = buf.value.strip()
-                if not title:
-                    return True
-                ex_style = 0
-                for getter in ("GetWindowLongPtrW", "GetWindowLongW"):
-                    try:
-                        fn = getattr(user32, getter)
-                        ex_style = int(fn(ctypes.c_void_p(h), -20))
-                        break
-                    except Exception:
-                        continue
-                if ex_style & 0x00000080:
-                    return True
-                if _is_cloaked(h):
-                    return True
-                minimized = bool(user32.IsIconic(ctypes.c_void_p(h)))
-                rect = _window_rect(h)
-                if minimized:
-                    rect = _restored_rect(h) or rect
-                if not rect:
-                    return True
-                left, top, right, bottom = rect
-                width, height = right - left, bottom - top
-                if width < 120 or height < 90:
-                    return True
-                cls = ctypes.create_unicode_buffer(256)
-                user32.GetClassNameW(ctypes.c_void_p(h), cls, 256)
-                windows.append(
-                    {
-                        "id": f"window-{h}",
-                        "kind": "window",
-                        "hwnd": h,
-                        "title": title[:120],
-                        "class": cls.value,
-                        "exe": _window_exe(int(pid.value)),
-                        "pid": int(pid.value),
-                        "x": left, "y": top, "width": width, "height": height,
-                        "minimized": minimized,
-                        "foreground": h == int(user32.GetForegroundWindow() or 0),
-                    }
-                )
-            except Exception:
-                return True
-            return True
-
-        user32.EnumWindows(enum_proc(_cb), 0)
-    except Exception:
-        return windows
-
-    for w in windows:
-        app = w.get("exe") or w.get("class") or "window"
-        w["label"] = f"{app} — {w['title']}"
-        w["badge"] = "minimized" if w.get("minimized") else ("front" if w.get("foreground") else "background")
-    return windows
 
 
 def list_cameras(force: bool = False) -> list[dict[str, Any]]:
@@ -1400,13 +1459,21 @@ def _grab_window_printwindow(source: dict[str, Any]):
 
 
 def _is_blank(img) -> bool:
-    """Heuristic: is this frame essentially all one color (blank / not yet rendered)?"""
+    """Heuristic: is this frame essentially all one color (blank / not yet rendered)?
+
+    Checks a strided sample (every 4th pixel) instead of the whole array: a 4K PrintWindow
+    frame is ~25 MB and std over all of it costs tens of milliseconds on every window watch
+    tick and every picker thumbnail; a uniform blank frame is still blank when sampled, and
+    real content clears the 2.0 threshold on the sample too.
+    """
     try:
-        arr = np.array(img)
+        arr = np.asarray(img)
         if arr.size == 0:
             return True
-        # Check if std dev across all channels is near zero
-        return float(np.std(arr)) < 2.0
+        sample = arr[::4, ::4]
+        if sample.size == 0:
+            sample = arr
+        return float(sample.std()) < 2.0
     except Exception:
         return False
 

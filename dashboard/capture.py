@@ -80,6 +80,21 @@ def list_windows(limit: int = 150) -> list[dict]:
     return _backend().list_windows(limit)
 
 
+def window_source(hwnd: int) -> dict | None:
+    """One watchable window source by hwnd without enumerating the desktop when the backend
+    supports it; otherwise falls back to the listing. None when the window is not watchable."""
+    be = _backend()
+    fn = getattr(be, "window_source", None)
+    if fn is not None:
+        return fn(int(hwnd))
+    try:
+        return next(
+            (w for w in be.list_windows() if int(w.get("hwnd") or 0) == int(hwnd)), None
+        )
+    except Exception:
+        return None
+
+
 def list_cameras(force: bool = False) -> list[dict]:
     """Enumerate attached cameras (cached)."""
     return _backend().list_cameras(force)

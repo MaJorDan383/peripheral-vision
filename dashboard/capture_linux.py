@@ -20,12 +20,16 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 from pathlib import Path
 from typing import Optional
 
-import cv2
+try:
+    import cv2
+except ImportError:  # camera capture is optional; displays/windows do not need it
+    cv2 = None
 import numpy as np
 
 from shared_state import (
@@ -765,6 +769,8 @@ class LinuxCapture:
     
     def list_cameras(self, force: bool = False) -> list[dict]:
         """List all cameras using V4L2."""
+        if cv2 is None:
+            return []
         # Cache for 10 seconds
         if not force and self._camera_cache and (time.time() - self._camera_cache_time) < 10:
             return self._camera_cache.get("devices", [])
@@ -898,6 +904,36 @@ class LinuxCapture:
         except (FileNotFoundError, subprocess.TimeoutExpired, ImportError):
             pass
 
+        # KDE Plasma Wayland: Spectacle's background mode captures silently —
+        # no portal consent dialog and no source picker. Prefer it over the
+        # portal screenshot path on KDE.
+        if _is_wayland():
+            tmp_path = None
+            try:
+                fd, tmp_path = tempfile.mkstemp(prefix="pv-spectacle-", suffix=".png")
+                os.close(fd)
+                result = subprocess.run(
+                    ["spectacle", "-b", "-n", "-f", "-o", tmp_path],
+                    capture_output=True,
+                    timeout=10,
+                    env=_session_env(),
+                )
+                if result.returncode == 0 and os.path.getsize(tmp_path) > 0:
+                    from PIL import Image
+                    img = Image.open(tmp_path).convert("RGB")
+                    if x >= 0 and y >= 0 and x + w <= img.width and y + h <= img.height:
+                        img = img.crop((x, y, x + w, y + h))
+                    _method("spectacle")
+                    return img
+            except (FileNotFoundError, subprocess.TimeoutExpired, ImportError, OSError):
+                pass
+            finally:
+                if tmp_path:
+                    try:
+                        os.unlink(tmp_path)
+                    except OSError:
+                        pass
+
         # A fresh portal ScreenCast. On mutter this replaces the screenshot
         # portal's full-screen PNG plus crop with the compositor's own stream,
         # and persist_mode means only the first watch asks the user anything.
@@ -984,6 +1020,8 @@ class LinuxCapture:
     
     def _grab_camera(self, source: dict):
         """Capture from a camera (held open between frames, like the Windows backend)."""
+        if cv2 is None:
+            raise RuntimeError("camera capture requires opencv-python-headless")
         index = source.get("index", 0)
         with _CAM_LOCK:
             cap = _CAM_HANDLE.get("cap")

@@ -106,6 +106,7 @@ from capture import (
     release_camera_if_preview as capture_release_if_preview,
     window_exe as capture_window_exe,
     window_iconic as capture_window_iconic,
+    window_source as capture_window_source,
 )
 
 router = APIRouter()
@@ -293,6 +294,14 @@ def _source_from_id(source_id: str) -> Optional[dict[str, Any]]:
     match = re.fullmatch(r"window-(\d+)", source_id)
     if match:
         hwnd = int(match.group(1))
+        # Direct lookup when the backend offers it (Win32: one window, no EnumWindows sweep);
+        # otherwise fall back to the listing.
+        try:
+            direct = capture_window_source(hwnd)
+        except Exception:
+            direct = None
+        if direct is not None:
+            return direct
         return next((w for w in list_windows() if int(w.get("hwnd") or 0) == hwnd), None)
     return None
 
@@ -353,6 +362,13 @@ def _grab_waiting() -> str:
 
 _LOG_LOCK = threading.Lock()    # serialises log ring-buffer reads + writes so concurrent engine ticks can't corrupt log.jsonl
 _PREVIEW_LOCK = threading.Lock()
+# Picker thumbnail captures can arrive in bursts: an old client mounts every row at once, so
+# a 150-window list fires 150 /preview requests. The frontend now loads rows near the viewport
+# only, and this gate caps how many threads actually grab/encode at the same time (waiters
+# queue in their own request thread; nothing is dropped). A threading gate is process-wide and
+# safe across the test suite's separate event loops.
+_PICKER_PREVIEW_GATE = threading.BoundedSemaphore(4)
+
 _PREVIEW_CACHE: dict[tuple[int, int], dict[str, Any]] = {}  # (frame_seq, width) -> /preview payload
 _PREVIEW_CACHE_MAX = 32  # the pane asks for a handful of widths; the rest is the picker's rows
 
@@ -3112,25 +3128,28 @@ async def get_preview(
         def _capture() -> tuple[Optional[bytes], int, int, str, str, str, bool]:
             # A minimized window previews as its DWM last frame (the surface taskbar previews show);
             # when even that is gone, the source's last captured frame answers instead.
+            # Bounded concurrency: only N picker captures run at once (a cold camera or a DWM
+            # thumbnail grab must not stack 150 deep across threads).
             last = False
-            try:
-                # Camera thumbnails ask for the fast low-res open (driver's default mode: the
-                # row is 320 px wide, and skipping the full watch-mode negotiation cuts a
-                # ~4 s preview to about a second; the route releases the camera right after).
-                grab_source = (
-                    {**source, "camera_preview": True} if source.get("kind") == "camera" else source
-                )
-                img = _grab(grab_source)
-                note = _grab_waiting()
-            except Exception as exc:
-                entry = _recall_frame(source)
-                if entry is None:
-                    raise
-                img, last = entry["img"], True
-                note = _fallback_note(source, entry, f"{type(exc).__name__}: {exc}")
-            # Resize inside the capture thread, at the width the pane asked for: encoding a full-size
-            # window PNG only to shrink it on the way out is the bulk of a picker row's cost.
-            shot, out_w, out_h = _wire_jpeg(img, width)
+            with _PICKER_PREVIEW_GATE:
+                try:
+                    # Camera thumbnails ask for the fast low-res open (driver's default mode: the
+                    # row is 320 px wide, and skipping the full watch-mode negotiation cuts a
+                    # ~4 s preview to about a second; the route releases the camera right after).
+                    grab_source = (
+                        {**source, "camera_preview": True} if source.get("kind") == "camera" else source
+                    )
+                    img = _grab(grab_source)
+                    note = _grab_waiting()
+                except Exception as exc:
+                    entry = _recall_frame(source)
+                    if entry is None:
+                        raise
+                    img, last = entry["img"], True
+                    note = _fallback_note(source, entry, f"{type(exc).__name__}: {exc}")
+                # Resize inside the capture thread, at the width the pane asked for: encoding a full-size
+                # window PNG only to shrink it on the way out is the bulk of a picker row's cost.
+                shot, out_w, out_h = _wire_jpeg(img, width)
             return shot, out_w, out_h, (_grab_method() if not last else "last-frame"), note, "", last
 
         try:

@@ -420,6 +420,34 @@ def test_the_model_info_block_is_organized_into_separate_lines() -> None:
     assert "Capture Control mode is on; the model stays refused until Capture control beside + is set to Model" in pane
 
 
+def test_preview_rows_load_lazily_near_the_viewport() -> None:
+    """A picker can list up to 150 windows; every row used to fetch its thumbnail on mount,
+    firing hundreds of /preview captures at once. Each row now waits for an IntersectionObserver
+    (one per row, disconnected once near) and shares one preview-query hook; a quiet virtual
+    camera still returns undefined so its row renders no thumbnail."""
+    pane = PANE.read_text(encoding="utf-8")
+    assert "function useNearViewport(margin = '280px') {" in pane
+    assert "const [near, setNear] = useState(typeof IntersectionObserver === 'undefined')" in pane
+    assert "entries.some(entry => entry.isIntersecting)" in pane
+    assert "rootMargin: margin" in pane
+    assert "observer.disconnect()" in pane
+    assert "function useSourcePreview(source, ctx, live) {" in pane
+    assert "queryKey: [ID, 'preview', source.id]," in pane
+    assert "ctx.rest(`/preview?source_id=${encodeURIComponent(source.id)}&width=320`)" in pane
+    assert "enabled: Boolean(live) && Boolean(source.id) && !isQuietCamera" in pane
+    assert "return isQuietCamera ? undefined : preview" in pane
+    # Both picker rows use the shared hooks; the pane row passes a row ref to its button root,
+    # the composer menu row appends a 1x1 visibility anchor (no ref forwarding guarantee).
+    assert "const [rowRef, near] = useNearViewport()" in pane
+    assert pane.count("const preview = useSourcePreview(source, ctx, near)") == 2
+    assert "return jsx(SourceRow, { source, selected, onSelect, preview, rowRef })" in pane
+    assert "ref: rowRef || null," in pane
+    assert "Visibility anchor for useNearViewport" in pane
+    assert "style: { width: 1, height: 1, flex: '0 0 1px', pointerEvents: 'none' }" in pane
+    # Only the shared hook still builds the preview query (no duplicate per-row queries).
+    assert pane.count("queryKey: [ID, 'preview', source.id],") == 1
+
+
 def test_composer_snapshot_menus_show_the_pane_picker_previews() -> None:
     """Every row in the composer's camera/screen menus carries the same live thumbnail the
     pane's picker shows (/preview?source_id=…&width=320 on the shared preview query cache,

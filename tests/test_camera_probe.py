@@ -1012,3 +1012,16 @@ def test_release_if_preview_only_closes_a_preview_handle(probe) -> None:
     assert cw.release_camera_if_preview() is False
     assert not watched_cap.released and cw._CAM_HANDLE.get("cap") is watched_cap
     cw._CAM_HANDLE.update({"cap": None, "index": -1, "preview": False})
+
+
+def test_blank_window_check_samples_a_strided_view(probe) -> None:
+    """_is_blank used full-frame np.std on every PrintWindow result; it now checks a strided
+    sample (same 2.0 threshold) — blank frames still blank, real content still content."""
+    import numpy as np
+
+    blank = np.zeros((480, 640, 3), dtype=np.uint8)
+    assert cw._is_blank(blank) is True
+    content = np.zeros((480, 640, 3), dtype=np.uint8)
+    content[100:300, 100:300] = 200
+    assert cw._is_blank(content) is False
+    assert cw._is_blank(np.zeros((0, 0, 3), dtype=np.uint8)) is True

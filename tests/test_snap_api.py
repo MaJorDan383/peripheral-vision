@@ -650,6 +650,31 @@ def test_preview_by_source_id_resolves_a_monitor(sandbox, monkeypatch) -> None:
     assert got["ok"] is True and got["method"] == "screen"
 
 
+def test_picker_previews_are_bounded_by_a_shared_capture_gate(sandbox, monkeypatch) -> None:
+    """A picker can ask for many /preview captures at once; a process-wide semaphore bounds
+    how many actually grab/encode at the same time. A held gate delays the capture, releasing
+    it lets the request finish."""
+    gate = threading.BoundedSemaphore(1)
+    gate.acquire()
+    monkeypatch.setattr(api, "_PICKER_PREVIEW_GATE", gate)
+    monkeypatch.setattr(api, "capture_camera_source", lambda index: _camera(2))
+    outcome: dict = {}
+
+    def run() -> None:
+        outcome["got"] = asyncio.run(api.get_preview(width=64, source_id="camera-2"))
+
+    worker = threading.Thread(target=run)
+    worker.start()
+    time.sleep(0.15)
+    try:
+        assert "got" not in outcome, "the capture waits for the shared gate"
+    finally:
+        gate.release()
+    worker.join(timeout=3)
+    assert worker.is_alive() is False and outcome.get("got", {}).get("ok") is True
+    assert sandbox.release.calls == 1, "the camera is still released after the delayed capture"
+
+
 def test_preview_by_source_id_resolves_a_camera(sandbox, monkeypatch) -> None:
     cam = _camera(2)
     monkeypatch.setattr(api, "capture_camera_source", lambda index: cam)

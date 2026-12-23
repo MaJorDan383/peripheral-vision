@@ -185,7 +185,54 @@ function visibleCameras(data, showVirtual) {
   return { cameras: shown, hidden }
 }
 
-function SourceRow({ source, selected, onSelect, preview }) {
+// A picker can list up to 150 application windows. Mounting every row used to fire one
+// /preview capture per row at once — 150 real window grabs (and camera opens) for rows the
+// user never saw. Each thumbnail now waits until its own row is near the viewport: an
+// IntersectionObserver per row disconnects the moment the row comes near, and where the
+// observer is unavailable (tests / a bare host) every row is active immediately. The backend
+// also bounds concurrent picker captures (plugin_api._PICKER_PREVIEW_GATE).
+function useNearViewport(margin = '280px') {
+  const ref = useRef(null)
+  const [near, setNear] = useState(typeof IntersectionObserver === 'undefined')
+  useEffect(() => {
+    if (near) return undefined
+    const node = ref.current
+    if (!node || typeof IntersectionObserver === 'undefined') {
+      setNear(true)
+      return undefined
+    }
+    const observer = new IntersectionObserver(
+      entries => {
+        if (entries.some(entry => entry.isIntersecting)) {
+          setNear(true)
+          observer.disconnect()
+        }
+      },
+      { root: null, rootMargin: margin }
+    )
+    observer.observe(node)
+    return () => observer.disconnect()
+  }, [margin, near])
+  return [ref, near]
+}
+
+// One preview query shared by the pane picker rows and the composer menu rows: the same
+// query key / dedupe / staleTime as before, enabled only once the row is near the viewport
+// (`live`) and never for a quiet virtual camera (opening one pops stream windows / wakes
+// devices). A quiet camera returns undefined so its row renders no thumbnail at all.
+function useSourcePreview(source, ctx, live) {
+  const isQuietCamera = source.kind === 'camera' && source.quiet
+  const preview = useQuery({
+    queryKey: [ID, 'preview', source.id],
+    queryFn: () => ctx.rest(`/preview?source_id=${encodeURIComponent(source.id)}&width=320`),
+    staleTime: 20000,
+    refetchInterval: false,
+    enabled: Boolean(live) && Boolean(source.id) && !isQuietCamera
+  })
+  return isQuietCamera ? undefined : preview
+}
+
+function SourceRow({ source, selected, onSelect, preview, rowRef }) {
   // A camera the probe deliberately did not open has no measured size — say so, don't print undefined.
   const size = source.width && source.height ? `${source.width}×${source.height}` : 'size unknown'
   const kind = source.kind || 'monitor'
@@ -207,6 +254,7 @@ function SourceRow({ source, selected, onSelect, preview }) {
       : null
   return jsxs('button', {
     type: 'button',
+    ref: rowRef || null,
     onClick: () => onSelect(source),
     className: cn(
       'flex w-full items-center justify-between gap-2 rounded-md border px-2 py-1.5 text-left text-xs transition-colors',
@@ -265,15 +313,9 @@ function SourceRow({ source, selected, onSelect, preview }) {
 // never opened for a thumbnail: opening a virtual camera has side effects nobody asked for
 // (see capture_windows._camera_is_quiet).
 function PreviewRow({ source, selected, onSelect, ctx }) {
-  const isQuietCamera = source.kind === 'camera' && source.quiet
-  const preview = useQuery({
-    queryKey: [ID, 'preview', source.id],
-    queryFn: () => ctx.rest(`/preview?source_id=${encodeURIComponent(source.id)}&width=320`),
-    staleTime: 20000,
-    refetchInterval: false,
-    enabled: Boolean(source.id) && !isQuietCamera
-  })
-  return jsx(SourceRow, { source, selected, onSelect, preview: isQuietCamera ? undefined : preview })
+  const [rowRef, near] = useNearViewport()
+  const preview = useSourcePreview(source, ctx, near)
+  return jsx(SourceRow, { source, selected, onSelect, preview, rowRef })
 }
 
 // One composer-menu row with the live thumbnail the pane's picker shows: /preview?source_id=…
@@ -282,14 +324,8 @@ function PreviewRow({ source, selected, onSelect, ctx }) {
 // [ID,'preview',id] query cache, so a source previewed in one surface is already cached for
 // the other. A quiet camera is never opened for a thumbnail.
 function SnapMenuItem({ source, ctx, onPick }) {
-  const isQuietCamera = source.kind === 'camera' && source.quiet
-  const preview = useQuery({
-    queryKey: [ID, 'preview', source.id],
-    queryFn: () => ctx.rest(`/preview?source_id=${encodeURIComponent(source.id)}&width=320`),
-    staleTime: 20000,
-    refetchInterval: false,
-    enabled: Boolean(source.id) && !isQuietCamera
-  })
+  const [rowRef, near] = useNearViewport()
+  const preview = useSourcePreview(source, ctx, near)
   const kind = source.kind || 'monitor'
   const size = source.width && source.height ? `${source.width}×${source.height}` : 'size unknown'
   const detail =
@@ -354,7 +390,15 @@ function SnapMenuItem({ source, ctx, onPick }) {
               style: THUMB,
               children: failed ? 'no frame' : ''
             })
-          : null
+          : null,
+      // Visibility anchor for useNearViewport: a 1×1 invisible span (the host's SDK
+      // DropdownMenuItem does not guarantee a forwarded ref). Appended last so the label
+      // column stays the first child.
+      jsx('span', {
+        ref: rowRef,
+        'aria-hidden': true,
+        style: { width: 1, height: 1, flex: '0 0 1px', pointerEvents: 'none' }
+      })
     ]
   })
 }

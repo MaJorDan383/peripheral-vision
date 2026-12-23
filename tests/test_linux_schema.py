@@ -792,3 +792,50 @@ def test_probe_reasons_are_the_documented_ones():
         "no python3 with PyGObject (gi) for the portal helper",
     ):
         assert reason in source, f"README documents a reason the probe no longer emits: {reason}"
+
+
+
+def test_grab_monitor_uses_spectacle_silently_on_wayland(monkeypatch):
+    """KDE Plasma Wayland: Spectacle's background mode captures without the portal dialog; the
+    temp PNG is cropped to the monitor rect and removed after the grab."""
+    monkeypatch.setenv("WAYLAND_DISPLAY", "wayland-0")
+    monkeypatch.setenv("XDG_SESSION_TYPE", "wayland")
+    monkeypatch.setattr(L, "_pipewire_frame", lambda *a, **k: None)
+    L._GRAB_STATE.method = ""
+    seen = []
+
+    def fake_run(cmd, **kwargs):
+        seen.append(list(cmd))
+        if cmd[0] == "grim":
+            raise FileNotFoundError("grim")
+        if cmd[0] == "spectacle":
+            out = cmd[cmd.index("-o") + 1]
+            from PIL import Image
+
+            Image.new("RGB", (800, 600), (10, 20, 30)).save(out, "PNG")
+
+            class R:
+                returncode = 0
+                stdout = b""
+                stderr = b""
+
+            return R()
+        raise AssertionError(f"unexpected command {cmd!r}")
+
+    monkeypatch.setattr(L.subprocess, "run", fake_run)
+    img = L.LinuxCapture()._grab_monitor({"x": 10, "y": 20, "width": 640, "height": 480})
+    assert img.size == (640, 480)
+    assert any(cmd[0] == "spectacle" for cmd in seen)
+    assert getattr(L._GRAB_STATE, "method", "") == "spectacle"
+    out_path = next(cmd[cmd.index("-o") + 1] for cmd in seen if cmd[0] == "spectacle")
+    assert not os.path.exists(out_path), "the temp PNG is cleaned up"
+
+
+def test_linux_camera_helpers_survive_without_cv2(monkeypatch):
+    """opencv is optional: displays/windows keep working when cv2 is missing, and the camera
+    paths degrade cleanly (empty list, clear error) instead of crashing at import."""
+    monkeypatch.setattr(L, "cv2", None)
+    c = L.LinuxCapture()
+    assert c.list_cameras(force=True) == []
+    with pytest.raises(RuntimeError, match="camera capture requires opencv-python-headless"):
+        c.grab({"kind": "camera", "index": 0})

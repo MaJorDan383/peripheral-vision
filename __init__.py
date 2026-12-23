@@ -561,6 +561,12 @@ def _tool_source_from_id(source_id: str) -> Optional[dict[str, Any]]:
     if match:
         hwnd = int(match.group(1))
         try:
+            direct = capture.window_source(int(hwnd)) if hasattr(capture, "window_source") else None
+        except Exception:
+            direct = None
+        if direct is not None:
+            return direct
+        try:
             return next((w for w in capture.list_windows() if int(w.get("hwnd") or 0) == hwnd), None)
         except Exception:
             return None

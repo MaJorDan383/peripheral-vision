@@ -3,6 +3,47 @@
 All notable changes to this plugin. Nothing before the first public release was published, so
 `1.0.0` covers the whole plugin as shipped.
 
+## [2.6.1] - 2026-12-23
+
+### Performance
+- **Picker thumbnails load lazily.** The pane picker rows (`PreviewRow`) and the composer
+  `SnapMenuItem` rows shared two copies of the preview query and mounted every row eager: a
+  150-window picker fired 150 `/preview` captures at once. Both now use one shared
+  `useSourcePreview` hook plus a per-row `useNearViewport` IntersectionObserver (280 px
+  margin, disconnected after first entry; active immediately when the observer is absent). The
+  pane row passes a row ref to its button root; the composer row appends a 1×1 visibility
+  anchor (SDK `DropdownMenuItem` does not guarantee a forwarded ref). Quiet cameras still
+  return no preview.
+- **Backend preview captures are bounded.** `_PICKER_PREVIEW_GATE` (a process-wide
+  `threading.BoundedSemaphore(4)`) wraps the grab + resize + JPEG encode in `/preview`, so a
+  burst of picker requests queues instead of stacking hundreds of capture threads.
+- **`window-<hwnd>` resolves without an EnumWindows sweep.** New `capture.window_source(hwnd)`
+  → `capture_windows._window_info` (shared with `list_windows`, same schema/label/badge)
+  powers `plugin_api._source_from_id` and the model tool's `_tool_source_from_id` (both keep
+  the listing fallback). Every `/preview`, `/snap/start`, pick and model snapshot for a window
+  id used to re-enumerate and exe-look-up the entire desktop. Live probe: direct lookup
+  returned the identical id/label/keys for a real window.
+- **Exe lookups cached 20 s** (`_WINDOW_EXE_CACHE`, bounded 256): `/sources` is polled every
+  5 s while a picker is open and previously OpenProcess-ed every window each time. Measured
+  live: `/sources` 72 ms cold → 43 ms warm.
+- **`_is_blank` samples every 4th pixel** (`np.asarray` + `arr[::4, ::4]`, same 2.0 threshold)
+  instead of full-frame `np.std` — a 4K PrintWindow frame (~25 MB) no longer pays a full-array
+  std on every window watch tick and every picker thumbnail.
+
+### Fixed
+- **Linux backend:** the pending work is completed and tested — `cv2` import is optional
+  (displays/windows keep working without OpenCV; camera list returns `[]` and a camera grab
+  raises a clear error), and on KDE Plasma Wayland `spectacle -b -n -f -o <tmp>` captures
+  silently (no portal dialog) before the portal path; the temp PNG is cropped to the monitor
+  rect and always removed.
+
+### Tests
+- +8: lazy preview hook/harness (pane 46/46, snap 26/26, run 21/21), the bounded preview gate
+  (blocks on a held semaphore, completes after release, camera still released), direct
+  `window_source`/`_source_from_id` lookup + listing fallback, `_window_exe` TTL cache,
+  strided `_is_blank`, Spectacle Wayland capture + cleanup, and cv2-absent camera behavior.
+  **414 passed / 1 skipped**, ruff clean, `hermes plugins validate` passed, JS OK.
+
 ## [2.6.0] - 2026-12-23
 
 ### Changed — double-gated model capture: "Capture Control" in Rides your turns

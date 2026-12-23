@@ -14,6 +14,7 @@ from __future__ import annotations
 import ctypes
 import importlib.util
 import os
+import time
 from pathlib import Path
 
 import pytest
@@ -83,6 +84,10 @@ class _FakeUser32:
     def IsWindowVisible(self, h):  # noqa: N802 - Win32 name
         self._rec("IsWindowVisible", _hwnd(h))
         return self._win(h).visible
+
+    def IsWindow(self, h):  # noqa: N802
+        self._rec("IsWindow", _hwnd(h))
+        return any(w.hwnd == _hwnd(h) for w in self.windows)
 
     def GetWindowThreadProcessId(self, h, pid_out):  # noqa: N802 - Win32 name
         self._rec("GetWindowThreadProcessId", _hwnd(h))
@@ -255,3 +260,70 @@ def test_real_enumeration_is_not_silently_empty():
     finally:
         cw._window_exe = original
     assert not errors, f"the exe lookup threw inside enumeration: {errors}"
+
+
+def test_window_source_resolves_one_hwnd_without_enum_windows(install) -> None:
+    """A pick by window-<hwnd> (preview / snap start) resolves one window directly instead of
+    sweeping every top-level window."""
+    if not hasattr(ctypes, "windll"):
+        pytest.skip("Windows-only (ctypes.windll)")
+    import capture_windows as cw
+
+    fake = install([_Win(0x1234, 999, "Sample", "Edit")])
+    source = cw.window_source(0x1234)
+    assert source and source["id"] == "window-" + str(0x1234) and source["kind"] == "window"
+    assert source["label"] == "app.exe — Sample"
+    assert ("EnumWindows", 0) not in fake.calls, "no EnumWindows sweep for a single window"
+    assert cw.window_source(0x9999) is None
+    # The plugin's own window (the off-screen thumbnail host) is never watchable either.
+    assert cw.window_source(0) is None
+
+
+def test_source_from_id_uses_the_direct_window_lookup(monkeypatch) -> None:
+    source = {"id": "window-555", "kind": "window", "hwnd": 555, "label": "app — x"}
+    monkeypatch.setattr(api, "capture_window_source", lambda hwnd: source if hwnd == 555 else None)
+
+    def boom(*_a, **_k):
+        raise AssertionError("list_windows must not run on a direct hit")
+
+    monkeypatch.setattr(api, "list_windows", boom)
+    assert api._source_from_id("window-555") == source
+
+    # A direct miss still falls back to the listing (parity with backends without the helper).
+    monkeypatch.setattr(api, "capture_window_source", lambda hwnd: None)
+    monkeypatch.setattr(api, "list_windows", lambda limit=150: [source])
+    assert api._source_from_id("window-555") == source
+
+
+def test_window_exe_lookups_are_cached_for_a_short_ttl(monkeypatch) -> None:
+    if not hasattr(ctypes, "windll"):
+        pytest.skip("Windows-only (ctypes.windll)")
+    import capture_windows as cw
+
+    opens: list[int] = []
+
+    class _Kernel32:
+        def OpenProcess(self, _access, _inherit, pid):
+            opens.append(pid)
+            return 4242
+
+        def QueryFullProcessImageNameW(self, _handle, _flags, buf, _size):
+            buf.value = r"C:\Fake\demo.exe"
+            return 1
+
+        def CloseHandle(self, _handle):
+            return 1
+
+    monkeypatch.setattr(ctypes.windll, "kernel32", _Kernel32())
+    pid = 424242
+    cw._WINDOW_EXE_CACHE.pop(pid, None)
+    try:
+        assert cw._window_exe(pid) == "demo.exe"
+        assert cw._window_exe(pid) == "demo.exe"
+        assert opens.count(pid) == 1, "the second lookup is served from the TTL cache"
+        cw._WINDOW_EXE_CACHE[pid] = (time.time() - cw._WINDOW_EXE_TTL_S - 1, "demo.exe")
+        assert cw._window_exe(pid) == "demo.exe"
+        assert opens.count(pid) == 2, "an expired entry is refreshed"
+        assert cw._window_exe(0) == "" and cw._window_exe("nope") == ""
+    finally:
+        cw._WINDOW_EXE_CACHE.pop(pid, None)
