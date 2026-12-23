@@ -410,18 +410,33 @@ def test_stop_is_a_real_button_and_stopping_closes_preview_and_history() -> None
     history box (/status keeps the last run's recent entries)."""
     pane = PANE.read_text(encoding="utf-8")
     assert "className: 'hermes-pv-stop-btn'," in pane
-    assert "jsx('span', { className: 'hermes-pv-stop-glyph', 'aria-hidden': true })" in pane
-    assert "jsx('span', { children: 'Stop' })" in pane
+    # The button is a smaller oval in the Choose-source style with a drawn closed eye behind
+    # the label (lid arc + lashes); no old square stop glyph remains.
+    assert "className: 'hermes-pv-stop-art'," in pane
+    assert "viewBox: '0 0 46 20'," in pane
+    assert "jsx('path', { d: 'M2 7C10 17 36 17 44 7' }, 'lid')" in pane
+    assert "jsx('path', { d: 'M8.5 12.2 6.4 15.6' }, 'lash-1')" in pane
+    assert "jsx('path', { d: 'M15.5 14.8 14.6 18' }, 'lash-2')" in pane
+    assert "jsx('path', { d: 'M23 15.4 23 18.8' }, 'lash-3')" in pane
+    assert "jsx('path', { d: 'M30.5 14.8 31.4 18' }, 'lash-4')" in pane
+    assert "jsx('path', { d: 'M37.5 12.2 39.6 15.6' }, 'lash-5')" in pane
+    assert "jsx('span', { className: 'hermes-pv-stop-label', children: 'Stop' })" in pane
+    assert "hermes-pv-stop-glyph" not in pane
     stop_rule = next(
         line for line in pane.splitlines() if line.startswith(".hermes-pv-stop-btn{")
     )
-    assert "min-width:5.25rem" in stop_rule and "height:1.9rem" in stop_rule
-    assert "border:1px solid var(--ui-stroke-secondary)" in stop_rule
-    assert "border-radius:999px!important" in stop_rule
-    assert "background:color-mix(in srgb,var(--ui-text-primary) 7%,transparent)!important" in stop_rule
+    assert "min-width:6.1rem" in stop_rule and "height:2.05rem" in stop_rule
+    assert "border:1px solid color-mix(in srgb,var(--ui-accent) 44%,transparent)" in stop_rule
+    assert "border-radius:50%!important" in stop_rule
+    assert "background:linear-gradient(180deg,color-mix(in srgb,var(--ui-accent) 22%,transparent),color-mix(in srgb,var(--ui-accent) 7%,transparent))!important" in stop_rule
+    assert "box-shadow:inset 0 1px 0 color-mix(in srgb,var(--ui-text-primary) 9%,transparent),inset 0 0 0 1px color-mix(in srgb,var(--ui-accent) 22%,transparent),0 4px 14px -7px color-mix(in srgb,var(--ui-accent) 62%,transparent)" in stop_rule
     assert ".hermes-pv-stop-btn:hover:not(:disabled){" in pane
     assert ".hermes-pv-stop-btn:focus-visible{" in pane
-    assert ".hermes-pv-stop-glyph{" in pane
+    assert ".hermes-pv-stop-art{position:absolute;left:50%;top:50%" in pane
+    assert "width:46px;height:20px" in pane
+    assert "color:color-mix(in srgb,var(--ui-accent) 58%,transparent)" in pane
+    assert ".hermes-pv-stop-art svg{display:block;width:46px;height:20px}" in pane
+    assert ".hermes-pv-stop-label{position:relative;z-index:1;display:inline-block;text-shadow:0 1px 2px color-mix(in srgb,#000 22%,transparent)}" in pane
     assert "jsx(Button, {" not in pane[pane.index("className: 'hermes-pv-subrow'") : pane.index("className: 'hermes-pv-subrow'") + 400]
     # Preview + history are running-only now.
     assert "const shot =\n    running && gateOpen && preview.data && preview.data.ok ? preview.data.data_url : null" in pane

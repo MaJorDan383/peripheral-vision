@@ -3,6 +3,23 @@
 All notable changes to this plugin. Nothing before the first public release was published, so
 `1.0.0` covers the whole plugin as shipped.
 
+## [2.7.2] - 2026-12-23
+
+### Changed
+- **The Stop button is now a smaller closed-eye twin of the Choose-source button.** Same
+  oval style: `border-radius:50%`, accent border (44%), accent gradient fill (22% → 7%),
+  inset ring and drop glow, hover lift/glow, focus ring — scaled down to 6.1rem × 2.05rem
+  (vs 11.25rem × 2.25rem). Behind the centered `Stop` label sits a drawn **closed-eye** motif:
+  an inline SVG closed-lid arc with five lashes (46 × 20 px, accent 58 %, `z-index:0` under the
+  `z-index:1` label), wide enough to extend past the word so it reads clearly; the label gets
+  a subtle text shadow for contrast. The old square stop glyph is gone.
+
+### Tests
+- `tests/test_pane_helpers.py` + harness `pane.mjs`: the Stop test asserts the SVG lid/lash
+  paths, the closed-eye oval CSS matching the Choose-source gradient/glow, no old glyph, and
+  the existing running-gated preview/history collapse. `pane.mjs` 47/47; full suite green;
+  ruff clean; `hermes plugins validate` passed; JS OK; dark/light mockup visually checked.
+
 ## [2.7.1] - 2026-12-23
 
 ### Changed
