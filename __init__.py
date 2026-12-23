@@ -65,7 +65,7 @@ MAX_DESCRIPTIONS = 3
 # always     : inject on every turn while fresh (the original behaviour)
 # on_change  : inject only when the reading differs from the last one sent in this session
 # on_mention : inject only when the user's own turn points at the screen (the default)
-INJECT_MODES = ("always", "on_change", "on_mention")
+INJECT_MODES = ("on_mention", "on_change", "always")
 DEFAULT_INJECT_MODE = "on_mention"
 INJECT_MODE_ENV = "PV_VISION_INJECT_MODE"
 

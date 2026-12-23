@@ -251,9 +251,9 @@ environment/default value. The select's tooltip names where the current value co
 
 | Mode | What rides a turn |
 |------|-------------------|
+| `on_mention` *(default)* | Only when your own message points at the screen — `screen`, `monitor`, `display`, `desktop`, `what do you see`, `can you see`, `look at`, `see this`, `this window`, `visible` (the full list is `MENTION_PATTERNS` in `__init__.py`, kept narrow on purpose: firing on the word "window" in "open a new window" costs tokens on a turn that never needed eyes). User mentions only — a model tool call never licenses ambient text |
 | `on_change` | Only when the reading differs from the last one sent in that session — plus a re-send of unchanged content every 10 minutes, so a screen that never moves is still re-anchored instead of going silent for the rest of a long session |
 | `always` | Every turn while the reading is fresh (what the plugin did before modes existed) |
-| `on_mention` *(default)* | Only when your own message points at the screen — `screen`, `monitor`, `display`, `desktop`, `what do you see`, `can you see`, `look at`, `see this`, `this window`, `visible` (the full list is `MENTION_PATTERNS` in `__init__.py`, kept narrow on purpose: firing on the word "window" in "open a new window" costs tokens on a turn that never needed eyes). User mentions only — a model tool call never licenses ambient text |
 
 Rides your turns only governs ambient sharing: the model's capture gate lives in the
 composer's Capture control popup (Any Source / Chosen Source scope), and selecting Model

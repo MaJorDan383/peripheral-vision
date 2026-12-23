@@ -3,6 +3,22 @@
 All notable changes to this plugin. Nothing before the first public release was published, so
 `1.0.0` covers the whole plugin as shipped.
 
+## [2.7.6] - 2026-12-23
+
+### Changed
+- **Rides-your-turns dropdown order is now default first: `on mention`, then `on change`,
+  then `every turn`.** Reordered the desktop `INJECT_MODES` array (and its comment) from
+  everyday-first to default-first, and aligned both backend `INJECT_MODES` tuples to
+  `("on_mention", "on_change", "always")` so the built-in default stays first. Default
+  behaviour is unchanged (`DEFAULT_INJECT_MODE = "on_mention"`, pane fallback
+  `|| 'on_mention'`). README modes table reordered to match.
+
+### Tests
+- Pane test asserts the dropdown order (`on_mention` < `on_change` < `always`); inject-mode
+  API test pins `INJECT_MODES == ("on_mention", "on_change", "always")` with the default
+  first; harness `pane.mjs` 49/49 checks the reordered option sequence. Full suite green;
+  ruff clean; `hermes plugins validate` passed; JS OK.
+
 ## [2.7.5] - 2026-12-23
 
 ### Fixed

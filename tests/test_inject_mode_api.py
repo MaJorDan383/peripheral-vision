@@ -39,6 +39,8 @@ def test_the_two_halves_agree_on_the_modes_and_the_file() -> None:
     """The constants are deliberately duplicated across the two halves (neither process may
     import the other); this is the guard that a future edit cannot drift them apart."""
     assert api.INJECT_MODES == cv.INJECT_MODES
+    assert api.INJECT_MODES == ("on_mention", "on_change", "always")
+    assert api.INJECT_MODES[0] == api.DEFAULT_INJECT_MODE == "on_mention"
     assert api.DEFAULT_INJECT_MODE == cv.DEFAULT_INJECT_MODE
     assert api.INJECT_MODE_ENV == cv.INJECT_MODE_ENV
     assert api.INJECT_MODE_PATH.name == cv.INJECT_MODE_FILE

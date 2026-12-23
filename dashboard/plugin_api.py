@@ -144,7 +144,7 @@ STATUS_HEARTBEAT_MAX_AGE_S = 120.0
 # so the copies move together and a test guards they cannot drift apart.
 INJECT_MODE_PATH = STATE_DIR / "inject_mode"
 INJECT_MODE_ENV = "PV_VISION_INJECT_MODE"
-INJECT_MODES = ("always", "on_change", "on_mention")
+INJECT_MODES = ("on_mention", "on_change", "always")
 DEFAULT_INJECT_MODE = "on_mention"
 
 # ── Capture control: who may capture (User | Model), and the model's source scope ──

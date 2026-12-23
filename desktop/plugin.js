@@ -139,13 +139,14 @@ function formatBlink(ms) {
 const KIND_LABEL = { monitor: 'Display', window: 'Window', camera: 'Camera' }
 
 // When a fresh reading rides a turn — the same three modes the agent half knows, ordered
-// everyday-first. The labels are the user's words; the tooltip carries the full sentence.
+// with the default first: on mention, then on change, then every turn. The labels are the
+// user's words; the tooltip carries the full sentence.
 // The model's capture gate is NOT here: it lives in the composer's Capture control popup
 // (Any Source / Chosen Source scope), so this select only governs ambient sharing.
 const INJECT_MODES = [
+  { value: 'on_mention', label: 'on mention' },
   { value: 'on_change', label: 'on change' },
-  { value: 'always', label: 'every turn' },
-  { value: 'on_mention', label: 'on mention' }
+  { value: 'always', label: 'every turn' }
 ]
 const INJECT_HINT = {
   on_change:

@@ -310,6 +310,13 @@ def test_the_snapshot_tools_carry_capture_control() -> None:
     assert "tool_only" not in pane
     assert "label: 'Capture Control'" not in pane
     assert "INJECT_LABEL" not in pane
+    # Dropdown order: default first, then on change, then every turn.
+    modes_block = pane[
+        pane.index("const INJECT_MODES = [") : pane.index(
+            "]", pane.index("const INJECT_MODES = [")
+        )
+    ]
+    assert modes_block.index("on_mention") < modes_block.index("on_change") < modes_block.index("always")
     assert "or the model’s own snapshot-tool call" not in pane, "no model-sourced mention language left"
     assert "the model sees the screen only through its snapshot tool" not in pane
     assert "only while this option is picked here AND Capture control beside + is set to Model" not in pane
