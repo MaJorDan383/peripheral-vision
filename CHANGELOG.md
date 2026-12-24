@@ -3,6 +3,20 @@
 All notable changes to this plugin. Nothing before the first public release was published, so
 `1.0.0` covers the whole plugin as shipped.
 
+## [2.8.3] - 2026-12-23
+
+### Changed
+- **Sidebar header uses title design B: hairline wordmark.** The title is now a tracked
+  uppercase `PERIPHERAL VISION` wordmark (`0.65625rem` / 700 / `.18em` tracking / uppercase),
+  with “Vision” in accent, flanked by two 18 px fade hairlines (`hermes-pv-head-rule`,
+  `.is-right` reversed) that grade to 55 % accent at the title and fade outward. The 6 px
+  live status dot remains beside it; no badge, no gradient text fill.
+
+### Tests
+- Pane test + harness `pane.mjs` (51/51) assert the hairline markup/CSS, uppercase tracked
+  title rule, accent word, and live dot. Full suite green; ruff clean;
+  `hermes plugins validate` passed; JS OK.
+
 ## [2.8.2] - 2026-12-23
 
 ### Changed

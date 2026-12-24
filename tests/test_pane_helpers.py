@@ -175,23 +175,27 @@ def test_the_sidebar_pane_is_hide_only_chrome_with_a_fancy_title() -> None:
     assert "className: 'hermes-pv-head-accent', children: 'Vision'" in pane
     assert "className: 'hermes-pv-head-live-dot', 'aria-hidden': true" in pane
     assert "'aria-label': running ? 'Peripheral Vision — live' : 'Peripheral Vision'," in pane
+    assert "className: 'hermes-pv-head-rule', 'aria-hidden': true" in pane
+    assert "className: 'hermes-pv-head-rule is-right', 'aria-hidden': true" in pane
 
 
 def test_sidebar_header_is_solid_two_tone_title_with_live_dot_and_no_badge() -> None:
-    """Header design A, minus the eye icon: the title is solid two-tone text (Peripheral +
-    accent Vision) so it matches the tab label and cannot wash out like -webkit-text-fill-color
-    gradient text; no badge sits before it; a 6 px accent status dot appears beside it while
-    the watch runs."""
+    """Header design B: tracked uppercase hairline wordmark around solid two-tone
+    Peripheral + accent Vision (no badge and no gradient text fill); fade hairlines flank
+    the title and a 6 px accent live dot sits beside it while the watch runs."""
     pane = PANE.read_text(encoding="utf-8")
     assert "hermes-pv-head-badge" not in pane
     assert ".hermes-pv-head-badge" not in pane
     assert ".hermes-pv-head{display:flex;align-items:center;justify-content:center;gap:8px;min-width:0}" in pane
     title = next(line for line in pane.splitlines() if line.startswith(".hermes-pv-head-title{"))
-    assert "display:inline-flex;align-items:baseline;gap:.28em" in title
-    assert "font-size:0.9375rem;font-weight:600;letter-spacing:.012em;line-height:1.15" in title
+    assert "display:inline-flex;align-items:baseline;gap:.32em" in title
+    assert "font-size:0.65625rem;font-weight:700;letter-spacing:.18em;line-height:1" in title
+    assert "text-transform:uppercase" in title
     assert "color:var(--ui-text-primary)" in title
     assert "background" not in title and "text-fill" not in title
     assert ".hermes-pv-head-accent{font-weight:700;color:var(--ui-accent)}" in pane
+    assert ".hermes-pv-head-rule{display:inline-block;flex:0 0 18px;width:18px;height:1px;background:linear-gradient(90deg,transparent,color-mix(in srgb,var(--ui-accent) 55%,transparent))}" in pane
+    assert ".hermes-pv-head-rule.is-right{background:linear-gradient(90deg,color-mix(in srgb,var(--ui-accent) 55%,transparent),transparent)}" in pane
     assert ".hermes-pv-head-live-dot{display:inline-block;width:6px;height:6px;flex:0 0 auto;border-radius:50%;background:var(--ui-accent);box-shadow:0 0 0 3px color-mix(in srgb,var(--ui-accent) 16%,transparent)}" in pane
 
 

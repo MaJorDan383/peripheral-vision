@@ -1517,6 +1517,7 @@ function PeripheralVisionPane({ ctx }) {
         className: `hermes-pv-head${running ? ' is-live' : ''}`,
         'aria-label': running ? 'Peripheral Vision — live' : 'Peripheral Vision',
         children: [
+          jsx('span', { className: 'hermes-pv-head-rule', 'aria-hidden': true }),
           jsxs('span', {
             className: 'hermes-pv-head-title',
             children: [
@@ -1524,6 +1525,7 @@ function PeripheralVisionPane({ ctx }) {
               jsx('span', { className: 'hermes-pv-head-accent', children: 'Vision' })
             ]
           }),
+          jsx('span', { className: 'hermes-pv-head-rule is-right', 'aria-hidden': true }),
           running
             ? jsx('span', { className: 'hermes-pv-head-live-dot', 'aria-hidden': true })
             : null
@@ -2065,8 +2067,10 @@ const CHIP_CSS = `
 .hermes-pv-info-note{padding-left:9px;color:var(--ui-text-quaternary);overflow-wrap:anywhere}
 .hermes-pv-info-watch{display:inline-flex;align-items:center;gap:6px;padding-left:9px;font-weight:500;color:var(--ui-text-tertiary)}
 .hermes-pv-info-watch .codicon{font-size:0.875rem;line-height:1;color:var(--ui-accent)}
-.hermes-pv-head-title{display:inline-flex;align-items:baseline;gap:.28em;min-width:0;font-size:0.9375rem;font-weight:600;letter-spacing:.012em;line-height:1.15;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:var(--ui-text-primary)}
+.hermes-pv-head-title{display:inline-flex;align-items:baseline;gap:.32em;min-width:0;font-size:0.65625rem;font-weight:700;letter-spacing:.18em;line-height:1;text-transform:uppercase;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:var(--ui-text-primary)}
 .hermes-pv-head-accent{font-weight:700;color:var(--ui-accent)}
+.hermes-pv-head-rule{display:inline-block;flex:0 0 18px;width:18px;height:1px;background:linear-gradient(90deg,transparent,color-mix(in srgb,var(--ui-accent) 55%,transparent))}
+.hermes-pv-head-rule.is-right{background:linear-gradient(90deg,color-mix(in srgb,var(--ui-accent) 55%,transparent),transparent)}
 .hermes-pv-head-live-dot{display:inline-block;width:6px;height:6px;flex:0 0 auto;border-radius:50%;background:var(--ui-accent);box-shadow:0 0 0 3px color-mix(in srgb,var(--ui-accent) 16%,transparent)}
 .hermes-pv-tab-title{display:inline-flex;align-items:baseline;gap:.28em;font-weight:600;letter-spacing:.012em;white-space:nowrap}
 .hermes-pv-tab-accent{font-weight:700;color:var(--ui-accent)}
