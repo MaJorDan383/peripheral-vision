@@ -11,6 +11,7 @@ from __future__ import annotations
 import asyncio
 import sys
 import threading
+import time
 from pathlib import Path
 
 import pytest
@@ -136,3 +137,32 @@ def test_engine_interval_is_capped_at_ten_minutes(paths: Path, monkeypatch: pyte
     engine._thread.join(timeout=2)
     assert engine.interval_ms == 600_000
     engine.stop()
+
+
+def test_concurrent_start_and_stop_are_serialized(paths: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The public wrappers must not interleave event assignment with stop signaling."""
+    engine = plugin_api._Engine()
+    monkeypatch.setattr(plugin_api, "release_camera", lambda: None)
+    entered = threading.Event()
+    release = threading.Event()
+    monkeypatch.setattr(
+        plugin_api._Engine,
+        "_run_guarded",
+        lambda self, *args, **kwargs: (entered.set(), release.wait(2)),
+    )
+    starter = threading.Thread(
+        target=engine.start,
+        args=({"id": "monitor-0", "kind": "monitor"}, 5000, 85.0),
+    )
+    stopper = threading.Thread(target=engine.stop)
+    starter.start()
+    assert entered.wait(2)
+    stopper.start()
+    time.sleep(0.05)
+    assert stopper.is_alive()
+    release.set()
+    starter.join(timeout=3)
+    stopper.join(timeout=3)
+    assert not starter.is_alive() and not stopper.is_alive()
+    assert engine._thread is None
+    assert engine._stop.is_set()

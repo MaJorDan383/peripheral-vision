@@ -13,7 +13,7 @@ All notable changes to this plugin. Nothing before the first public release was 
   prevents stale loops; this closes the remaining start/stop interleaving.)
 
 ### Tests
-- Engine lifecycle, status-heartbeat and unload-stop suites (15 tests) pass; full suite
+- Tests: engine lifecycle + status heartbeat + unload stop suites (16) pass; full suite
   green; ruff clean; `hermes plugins validate` passed; JS OK.
 
 ## [2.8.4] - 2026-12-23
@@ -37,11 +37,12 @@ All notable changes to this plugin. Nothing before the first public release was 
   locals in the picker path.
 
 ### Tests
-- New `tests/test_engine_lifecycle.py` (5 tests): stale generations never publish/write/
+- New `tests/test_engine_lifecycle.py` (6 tests): stale generations never publish/write/
   release, restarts get fresh generation + stop event, a loop superseded mid-grab exits
   before mutating state and keeps its original source, `/start` rejects bad interval/
-  threshold before resolving a source, and the engine caps huge intervals. Full suite
-  **428 passed / 1 skipped**; ruff clean; `hermes plugins validate` passed; JS OK; harnesses green.
+  threshold before resolving a source, the engine caps huge intervals, and concurrent
+  start/stop calls are serialized. Full suite **429 passed / 1 skipped**; ruff clean;
+  `hermes plugins validate` passed; JS OK; harnesses green.
 
 ## [2.8.3] - 2026-12-23
 
