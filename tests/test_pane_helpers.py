@@ -409,7 +409,8 @@ def test_the_source_button_is_a_centered_eye_shaped_oval() -> None:
         (line for line in pane.splitlines() if line.startswith(".hermes-pv-eye-btn{")), ""
     )
     assert "border-radius:50%!important" in eye_rule
-    assert "min-width:11.25rem" in eye_rule and "height:2.25rem" in eye_rule
+    assert "min-width:10rem" in eye_rule and "height:3.2rem" in eye_rule
+    assert "padding:0 1.25rem" in eye_rule
     assert "gap:7px" in eye_rule
     assert "align-items:center;justify-content:center" in eye_rule
     # Markup: plain button with a full-size art overlay (closed eye by default, centered ring+
@@ -424,17 +425,17 @@ def test_the_source_button_is_a_centered_eye_shaped_oval() -> None:
     assert "className: 'hermes-pv-eye-closed'," in button_block
     assert "jsx('span', { className: 'hermes-pv-eye-ring' })" in button_block
     assert "jsx('span', { className: 'hermes-pv-eye-iris' })" in button_block
-    assert "viewBox: '0 0 180 38'," in button_block
+    assert "viewBox: '0 0 160 52'," in button_block
     assert "preserveAspectRatio: 'none'," in button_block
-    # Both eyelid curves run edge-to-edge (x=0..180, no inset) so they touch the oval's sides;
-    # 5 swept-fan lashes: curved outward, longer at corners, shorter center, strokeWidth 0.9,
-    # opacity 0.58 (softer than the 2px lids).
-    assert "jsx('path', { d: 'M0 16C42 27 138 27 180 16' }, 'lid-upper')" in button_block
-    assert "jsx('path', { d: 'M0 18.5C42 31 138 31 180 18.5' }, 'lid-lower')" in button_block
-    assert "jsx('path', { d: 'M34 25.5C29.5 27.4 26.5 30.4 24.4 34.6', strokeWidth: 0.9, opacity: 0.58 }, 'lash-1')" in button_block
-    assert "jsx('path', { d: 'M90 28C89.4 30.3 89.4 32.8 90 36', strokeWidth: 0.9, opacity: 0.58 }, 'lash-3')" in button_block
-    assert "jsx('path', { d: 'M146 25.5C150.5 27.4 153.5 30.4 155.6 34.6', strokeWidth: 0.9, opacity: 0.58 }, 'lash-5')" in button_block
+    # Oval is ~3.1:1 (160 x 51 px) with edge-to-edge lids and 5 swept-fan lashes retuned for
+    # the taller aspect (viewBox 160 x 52); same strokeWidth 0.9 / opacity 0.58.
+    assert "jsx('path', { d: 'M0 20C40 35 120 35 160 20' }, 'lid-upper')" in button_block
+    assert "jsx('path', { d: 'M0 23C40 40 120 40 160 23' }, 'lid-lower')" in button_block
+    assert "jsx('path', { d: 'M32 32.4C27 35 24 38.5 22 43.4', strokeWidth: 0.9, opacity: 0.58 }, 'lash-1')" in button_block
+    assert "jsx('path', { d: 'M80 35.7C79.3 38.2 79.3 40.8 80 44.4', strokeWidth: 0.9, opacity: 0.58 }, 'lash-3')" in button_block
+    assert "jsx('path', { d: 'M128 32.4C133 35 136 38.5 138 43.4', strokeWidth: 0.9, opacity: 0.58 }, 'lash-5')" in button_block
     assert "'lash-6'" not in button_block and "'lash-7'" not in button_block
+    assert "viewBox: '0 0 180 38'" not in button_block
     assert "hermes-pv-eye-btn-row" not in pane
     assert "className: 'hermes-pv-eye-btn-label'," in button_block
     assert "className: 'hermes-pv-eye-busy'," in button_block
@@ -453,10 +454,10 @@ def test_the_source_button_is_a_centered_eye_shaped_oval() -> None:
     assert ".hermes-pv-eye-btn:hover:not(:disabled) .hermes-pv-eye-closed,.hermes-pv-eye-btn.is-live .hermes-pv-eye-closed{opacity:0;transform:scale(.94)}" in pane
     ring_line = next(line for line in pane.splitlines() if line.startswith(".hermes-pv-eye-ring{"))
     assert "left:50%;top:50%" in ring_line and "border-radius:50%" in ring_line
-    assert "width:2rem;height:2rem" in ring_line and "border:1.5px solid color-mix(in srgb,var(--ui-accent) 36%,transparent)" in ring_line
+    assert "width:3rem;height:3rem" in ring_line and "border:1.5px solid color-mix(in srgb,var(--ui-accent) 36%,transparent)" in ring_line
     iris_line = next(line for line in pane.splitlines() if line.startswith(".hermes-pv-eye-iris{"))
     assert "left:50%;top:50%" in iris_line and "border-radius:50%" in iris_line
-    assert "width:0.8125rem;height:0.8125rem" in iris_line
+    assert "width:1.125rem;height:1.125rem" in iris_line
     assert "background:color-mix(in srgb,var(--ui-accent) 24%,transparent)" in iris_line
     assert "transform:translate(-50%,-50%)" in ring_line and "transform:translate(-50%,-50%)" in iris_line
     assert ".hermes-pv-eye-btn-label{position:relative;z-index:1;display:inline-block}" in pane

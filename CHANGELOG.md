@@ -3,6 +3,27 @@
 All notable changes to this plugin. Nothing before the first public release was published, so
 `1.0.0` covers the whole plugin as shipped.
 
+## [2.8.1] - 2026-12-23
+
+### Changed
+- **Choose-source oval resized to human-eye proportions.** `min-width` 11.25rem → `10rem`
+  (180 → 160 px), `height` 2.25rem → `3.2rem` (36 → 51.2 px): aspect **3.1:1** instead of
+  5:1; padding `0 1.75rem` → `0 1.25rem` (label still fits). Stop stays 6.1rem × 2.05rem
+  (3:1).
+- **Open-eye art scaled with the oval:** ring `2rem` → `3rem` (48 px = 30 % width / 94 %
+  height), inner circle `0.8125rem` → `1.125rem` (18 px = 38 % of ring). Stop unchanged
+  (32 px / 13 px).
+- **Closed-eye SVG regenerated for the new aspect:** `viewBox 180×38` → `160×52` with
+  edge-to-edge lids (`M0 20C40 35 120 35 160 20` / `M0 23C40 40 120 40 160 23`) and five
+  swept-fan lashes re-laid to reach y≈45 (same `strokeWidth 0.9`, `opacity 0.58`) so they
+  aren't vertically stretched.
+- README notes the new proportions.
+
+### Tests
+- Pane test + harness `pane.mjs` (51/51) assert the 10rem × 3.2rem oval, `0 1.25rem` padding,
+  48 px ring, 18 px inner circle, 160×52 closed-eye viewBox and re-laid lid/lash paths.
+  Full suite green; ruff clean; `hermes plugins validate` passed; JS OK.
+
 ## [2.8.0] - 2026-12-23
 
 ### Added
