@@ -3,6 +3,19 @@
 All notable changes to this plugin. Nothing before the first public release was published, so
 `1.0.0` covers the whole plugin as shipped.
 
+## [2.8.5] - 2026-12-23
+
+### Fixed
+- **Serialized engine `start()` / `stop()`.** Added a reentrant lifecycle lock around the
+  full start/stop bodies and moved the new stop-event creation inside the state lock, so
+  concurrent API start/stop calls can no longer overwrite each other's stop event or leave
+  a stale thread reference between lock sections. (The 2.8.4 generation/stop-event guard
+  prevents stale loops; this closes the remaining start/stop interleaving.)
+
+### Tests
+- Engine lifecycle, status-heartbeat and unload-stop suites (15 tests) pass; full suite
+  green; ruff clean; `hermes plugins validate` passed; JS OK.
+
 ## [2.8.4] - 2026-12-23
 
 ### Fixed

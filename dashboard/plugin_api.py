@@ -1922,6 +1922,7 @@ def _append_log(entry: dict[str, Any]) -> None:
 class _Engine:
     def __init__(self) -> None:
         self._lock = threading.Lock()
+        self._lifecycle = threading.RLock()  # serializes start()/stop(); reentrant for start→stop
         self._thread: Optional[threading.Thread] = None
         self._gen = 0  # increments on every start/stop: stale loops become no-ops
         self._stop = threading.Event()
@@ -1997,6 +1998,13 @@ class _Engine:
     def start(
         self, source: dict[str, Any], interval_ms: int, threshold: float, session_id: str = ""
     ) -> dict[str, Any]:
+        """Serialize against stop() — both mutate _stop, _gen and _thread."""
+        with self._lifecycle:
+            return self._start_impl(source, interval_ms, threshold, session_id)
+
+    def _start_impl(
+        self, source: dict[str, Any], interval_ms: int, threshold: float, session_id: str = ""
+    ) -> dict[str, Any]:
         """Begin watching ``source`` — a display, an application window, or a camera.
 
         ``session_id`` is the live chat the pane is looking at: frames are described
@@ -2036,7 +2044,8 @@ class _Engine:
         with self._lock:
             self._gen += 1
             gen = self._gen
-            stop_event = self._stop
+            stop_event = threading.Event()
+            self._stop = stop_event
             self.monitor = source
             requested = int(interval_ms)
             # A watch always checks on a rhythm: manual was retired with the always-present
@@ -2070,6 +2079,10 @@ class _Engine:
         return self.status()
 
     def stop(self) -> dict[str, Any]:
+        with self._lifecycle:
+            return self._stop_impl()
+
+    def _stop_impl(self) -> dict[str, Any]:
         with self._lock:
             self._gen += 1  # invalidate any in-flight loop, even if the join below times out
             self._stop.set()
