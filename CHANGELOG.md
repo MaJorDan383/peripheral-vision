@@ -3,6 +3,27 @@
 All notable changes to this plugin. Nothing before the first public release was published, so
 `1.0.0` covers the whole plugin as shipped.
 
+## [2.8.0] - 2026-12-23
+
+### Added
+- **`pre_tool_call` hook keeps screenshot duty on Peripheral Vision while Capture control =
+  Model.** When `model_snapshots` is on, `computer_use` calls with `action='capture'` are
+  blocked with a message pointing the model to `peripheral_vision_snapshot` (which adds
+  cameras, per-monitor targets, `rect` crops, and minimized windows); other `computer_use`
+  single actions have `capture_after` forced to `false` so no post-action screenshots ride
+  along. `program` and `run_steps` are left untouched (their captures are intrinsic to the
+  control loop), as are clicks/typing; with Capture control = User, `computer_use` works
+  normally. Any internal hook error fails open so the dedup nudge can never lock the tool
+  out. Registered in `register()` and declared in `provides_hooks` (`pre_tool_call`).
+- README documents the hook beside Capture control.
+
+### Tests
+- `tests/test_model_snapshot_tool.py`: three hook tests cover User vs Model gating, both
+  scopes, non-`computer_use` tools, `capture_after` suppression on single actions,
+  `program`/`run_steps` untouched, and fail-open on malformed args/errors; registration test
+  expects `["pre_llm_call", "pre_tool_call"]`. Full suite green; ruff clean;
+  `hermes plugins validate` passed.
+
 ## [2.7.9] - 2026-12-23
 
 ### Changed

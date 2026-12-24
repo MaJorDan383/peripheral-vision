@@ -359,7 +359,7 @@ def test_register_announces_the_snapshot_tool() -> None:
             seen["tools"].append(kwargs)
 
     cv.register(_Ctx())
-    assert seen["hooks"] == ["pre_llm_call"]
+    assert seen["hooks"] == ["pre_llm_call", "pre_tool_call"]
     assert len(seen["tools"]) == 1
     tool = seen["tools"][0]
     assert tool["name"] == "peripheral_vision_snapshot"
@@ -670,3 +670,49 @@ def test_a_watched_virtual_camera_can_still_be_snapshotted_by_the_model(state: P
     shot = cv.snapshot_tool({"source_id": "camera-1"}, session_id="s1")
     assert isinstance(shot, dict)
     assert shot["meta"]["watched"] is True and recorder and recorder[0]["id"] == "camera-1"
+
+# --- pre_tool_call: keep screenshot duty on Peripheral Vision while Capture control = Model ---
+
+def test_pre_tool_call_blocks_computer_use_capture_while_capture_control_is_model(state: Path) -> None:
+    # Plugin active at User default: computer_use behaves exactly as before.
+    assert cv.on_pre_tool_call("computer_use", {"action": "capture", "mode": "som"}) is None
+    _hand_over(state, on=False)
+    assert cv.on_pre_tool_call("computer_use", {"action": "capture"}) is None
+
+    _hand_over(state)  # Capture control = Model, default Any Source scope
+    blocked = cv.on_pre_tool_call("computer_use", {"action": "capture"})
+    assert isinstance(blocked, dict) and blocked["action"] == "block"
+    assert "peripheral_vision_snapshot" in blocked["message"]
+    assert "Capture control" in blocked["message"] and "User" in blocked["message"]
+
+    # Both scopes keep computer_use capture blocked while the model holds the gate.
+    _hand_over(state, scope="chosen")
+    blocked_chosen = cv.on_pre_tool_call("computer_use", {"action": "capture"})
+    assert blocked_chosen and blocked_chosen["action"] == "block"
+
+
+def test_pre_tool_call_only_touches_computer_use_and_suppresses_capture_after(state: Path) -> None:
+    _hand_over(state)
+    assert cv.on_pre_tool_call("terminal", {"action": "capture"}) is None
+    assert cv.on_pre_tool_call("peripheral_vision_snapshot", {"action": "snapshot"}) is None
+    for action in ("click", "type", "key", "scroll", "drag", "focus_app"):
+        suppressed = cv.on_pre_tool_call("computer_use", {"action": action, "capture_after": True})
+        assert suppressed == {"action": "modify", "args": {"capture_after": False}}
+        assert cv.on_pre_tool_call("computer_use", {"action": action}) is None
+        assert cv.on_pre_tool_call("computer_use", {"action": action, "capture_after": False}) is None
+    # program and run_steps are left alone — their captures are part of the control loop.
+    for action in ("program", "run_steps"):
+        assert cv.on_pre_tool_call("computer_use", {"action": action}) is None
+        assert cv.on_pre_tool_call("computer_use", {"action": action, "capture_after": True}) is None
+
+
+def test_pre_tool_call_fails_open_on_bad_args_or_internal_error(state: Path, monkeypatch) -> None:
+    _hand_over(state)
+    assert cv.on_pre_tool_call("computer_use", None) is None
+    assert cv.on_pre_tool_call("computer_use", "not-a-dict") is None
+
+    def boom() -> bool:
+        raise RuntimeError("state read failed")
+
+    monkeypatch.setattr(cv, "model_snapshots_enabled", boom)
+    assert cv.on_pre_tool_call("computer_use", {"action": "capture"}) is None

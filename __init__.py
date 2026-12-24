@@ -919,6 +919,47 @@ def on_pre_llm_call(**kwargs: Any) -> Optional[dict[str, str]]:
     return {"context": text}
 
 
+def on_pre_tool_call(tool_name: str = "", args: Any = None, **_: Any) -> Optional[dict[str, Any]]:
+    """Keep screenshot duty on Peripheral Vision while Capture control = Model.
+
+    Only registered while this plugin is enabled. When the user has handed capture to the
+    model (``model_snapshots`` on), pure ``computer_use`` screenshots are blocked and
+    post-action ``capture_after`` frames are suppressed so the model uses the richer,
+    scoped ``peripheral_vision_snapshot`` tool (cameras, per-monitor, rect crop, minimized
+    windows). ``program`` and ``run_steps`` are left untouched because their captures are
+    intrinsic to the action loop — blocking them would break UI control. Fail open on any
+    internal error so this dedup nudge can never lock out the tool.
+    """
+    try:
+        if tool_name != "computer_use":
+            return None
+        if not model_snapshots_enabled():
+            return None
+        payload = args if isinstance(args, dict) else {}
+        action = str(payload.get("action") or "").strip().lower()
+        if action == "capture":
+            return {
+                "action": "block",
+                "message": (
+                    "computer_use screenshots are disabled while Peripheral Vision Capture "
+                    "control is set to Model. Use peripheral_vision_snapshot instead — "
+                    "action='list' lists every source (displays, windows, cameras) and "
+                    "action='snapshot' takes a frame (optionally with source_id or rect); it "
+                    "also covers per-monitor targets, webcam capture, native-detail crops, "
+                    "and minimized windows. Switch Capture control beside the + button back "
+                    "to User if you need computer_use screenshots."
+                ),
+            }
+        if action in ("program", "run_steps"):
+            return None
+        if payload.get("capture_after") is True:
+            return {"action": "modify", "args": {"capture_after": False}}
+    except Exception:  # pragma: no cover - defensive; never fail closed for a dedup nudge
+        logger.debug("peripheral-vision: pre_tool_call hook failed", exc_info=True)
+        return None
+    return None
+
+
 def on_unload() -> None:
     """Ask the watch to stop once this plugin is unloaded.
 
@@ -938,6 +979,7 @@ def on_unload() -> None:
 def register(ctx) -> None:  # noqa: ANN001 - host-provided context object
     try:
         ctx.register_hook("pre_llm_call", on_pre_llm_call)
+        ctx.register_hook("pre_tool_call", on_pre_tool_call)
         # on_unload is a registration method, NOT a hook name: ``plugin_unload`` is absent
         # from the host's VALID_HOOKS, so registering it via register_hook() was never
         # dispatched (and made `hermes plugins validate` fail).
