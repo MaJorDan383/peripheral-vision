@@ -436,7 +436,8 @@ def test_the_source_button_is_a_centered_eye_shaped_oval() -> None:
     assert "hermes-pv-eye-btn-row" not in pane
     assert "className: 'hermes-pv-eye-btn-label'," in button_block
     assert "className: 'hermes-pv-eye-busy'," in button_block
-    assert "children: running ? 'Change source…' : 'Choose source…'" in button_block
+    assert "children: running ? 'Change source' : 'Choose source'" in button_block
+    assert "Choose source…" not in pane and "Change source…" not in pane
     assert "children: 'Stop'" in pane
     # Drawn eye: the art overlay spans the whole oval behind the label. Closed-eye is visible
     # by default (2 sealed lids + 7 lashes across the full oval width); the open ring+iris

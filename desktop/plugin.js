@@ -1564,7 +1564,7 @@ function PeripheralVisionPane({ ctx }) {
             }),
             jsx('span', {
               className: 'hermes-pv-eye-btn-label',
-              children: running ? 'Change source…' : 'Choose source…'
+              children: running ? 'Change source' : 'Choose source'
             }),
             busy
               ? jsx('span', {

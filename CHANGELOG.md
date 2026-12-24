@@ -3,6 +3,17 @@
 All notable changes to this plugin. Nothing before the first public release was published, so
 `1.0.0` covers the whole plugin as shipped.
 
+## [2.7.8] - 2026-12-23
+
+### Changed
+- **Source button labels no longer carry a trailing ellipsis.** “Choose source…” and
+  “Change source…” are now `Choose source` / `Change source`; tooltips and aria-labels are
+  unchanged.
+
+### Tests
+- Pane test + harness `pane.mjs` assert the new labels and the absence of the ellipsis text.
+  Full suite green; ruff clean; `hermes plugins validate` passed; JS OK.
+
 ## [2.7.7] - 2026-12-23
 
 ### Changed
