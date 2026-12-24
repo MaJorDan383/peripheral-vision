@@ -427,12 +427,14 @@ def test_the_source_button_is_a_centered_eye_shaped_oval() -> None:
     assert "viewBox: '0 0 180 38'," in button_block
     assert "preserveAspectRatio: 'none'," in button_block
     # Both eyelid curves run edge-to-edge (x=0..180, no inset) so they touch the oval's sides;
-    # each lash is thinner (strokeWidth 1.1) than the 2px lids.
+    # 5 swept-fan lashes: curved outward, longer at corners, shorter center, strokeWidth 0.9,
+    # opacity 0.58 (softer than the 2px lids).
     assert "jsx('path', { d: 'M0 16C42 27 138 27 180 16' }, 'lid-upper')" in button_block
     assert "jsx('path', { d: 'M0 18.5C42 31 138 31 180 18.5' }, 'lid-lower')" in button_block
-    assert "jsx('path', { d: 'M28 24.6 25 29.6', strokeWidth: 1.1 }, 'lash-1')" in button_block
-    assert "jsx('path', { d: 'M90 28 90 33.4', strokeWidth: 1.1 }, 'lash-4')" in button_block
-    assert "jsx('path', { d: 'M152 24.6 155 29.6', strokeWidth: 1.1 }, 'lash-7')" in button_block
+    assert "jsx('path', { d: 'M34 25.5C29.5 27.4 26.5 30.4 24.4 34.6', strokeWidth: 0.9, opacity: 0.58 }, 'lash-1')" in button_block
+    assert "jsx('path', { d: 'M90 28C89.4 30.3 89.4 32.8 90 36', strokeWidth: 0.9, opacity: 0.58 }, 'lash-3')" in button_block
+    assert "jsx('path', { d: 'M146 25.5C150.5 27.4 153.5 30.4 155.6 34.6', strokeWidth: 0.9, opacity: 0.58 }, 'lash-5')" in button_block
+    assert "'lash-6'" not in button_block and "'lash-7'" not in button_block
     assert "hermes-pv-eye-btn-row" not in pane
     assert "className: 'hermes-pv-eye-btn-label'," in button_block
     assert "className: 'hermes-pv-eye-busy'," in button_block
@@ -472,14 +474,14 @@ def test_stop_is_a_real_button_and_stopping_closes_preview_and_history() -> None
     assert "className: 'hermes-pv-stop-art'," in pane
     assert "viewBox: '0 0 98 32'," in pane
     assert "preserveAspectRatio: 'none'," in pane
-    # Edge-to-edge lids (x=0..98) and thinner per-lash strokeWidth 1.
+    # Edge-to-edge lids (x=0..98) and 3 curved swept-fan lashes (strokeWidth 0.9, opacity .58).
     assert "jsx('path', { d: 'M0 11C22 19.5 76 19.5 98 11' }, 'lid-upper')" in pane
     assert "jsx('path', { d: 'M0 14.5C22 24 76 24 98 14.5' }, 'lid-lower')" in pane
-    assert "jsx('path', { d: 'M24 20.1 22 24.9', strokeWidth: 1 }, 'lash-1')" in pane
-    assert "jsx('path', { d: 'M42 21.6 41 26.4', strokeWidth: 1 }, 'lash-2')" in pane
-    assert "jsx('path', { d: 'M49 21.9 49 26.9', strokeWidth: 1 }, 'lash-3')" in pane
-    assert "jsx('path', { d: 'M56 21.6 57 26.4', strokeWidth: 1 }, 'lash-4')" in pane
-    assert "jsx('path', { d: 'M74 20.1 76 24.9', strokeWidth: 1 }, 'lash-5')" in pane
+    stop_block = pane[pane.index("viewBox: '0 0 98 32'"):pane.index("children: 'Stop'")]
+    assert "jsx('path', { d: 'M28 20.8C24.5 22.2 22.5 24.2 21.5 26.8', strokeWidth: 0.9, opacity: 0.58 }, 'lash-1')" in stop_block
+    assert "jsx('path', { d: 'M49 21.9C49 24 49 25.8 49 28', strokeWidth: 0.9, opacity: 0.58 }, 'lash-2')" in stop_block
+    assert "jsx('path', { d: 'M70 20.8C73.5 22.2 75.5 24.2 76.5 26.8', strokeWidth: 0.9, opacity: 0.58 }, 'lash-3')" in stop_block
+    assert "'lash-4'" not in stop_block and "'lash-5'" not in stop_block
     assert "jsx('span', { className: 'hermes-pv-stop-label', children: 'Stop' })" in pane
     assert "hermes-pv-stop-glyph" not in pane
     stop_rule = next(

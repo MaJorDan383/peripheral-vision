@@ -1,10 +1,13 @@
 name: peripheral-vision
-version: 2.7.8
+version: 2.7.9
 description: >-
-  Peripheral vision for the conversation — choose a whole display, an individual
-  application window (including one behind another app), or a camera/webcam,
-  describe changed frames with whatever model Hermes is currently running, and
-  inject the freshest descriptions into the conversation as context.
+  Peripheral vision for the conversation — continuously watch a whole display,
+  an individual application window (including one behind another app), or a
+  camera/webcam, describe changed frames with whatever model Hermes is currently
+  running, and inject the freshest descriptions into the conversation as context.
+  Read-only model snapshots go beyond computer use: webcam capture, per-monitor
+  grabs, native-detail crops, background minimized-window capture, watched-source
+  context, and user-chosen Any/Chosen Source privacy scopes.
 license: "MIT"
 author: "MaJorDan"
 homepage: "https://github.com/MaJorDan383/peripheral-vision"

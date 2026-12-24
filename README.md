@@ -8,6 +8,29 @@
 
 Peripheral Vision is a plugin for [Hermes](https://hermes-agent.nousresearch.com/docs) that keeps a live view of your screen, windows, and cameras, and feeds fresh descriptions to Hermes before each response. It turns your desktop into a persistent context source so Hermes can see what's on your screen, which window is focused, and what your cameras see — without you having to screenshot every time.
 
+## How it goes beyond computer use
+
+Hermes's `computer_use` tool can screenshot an on-screen window and act on it.
+Peripheral Vision is built for a different job, and its **read-only** Model snapshots go
+further where computer use cannot:
+
+- **Webcam capture** — cameras are first-class sources alongside displays and windows
+  (virtual cameras stay hidden); `computer_use` has no camera capture.
+- **Per-monitor targets** — capture one chosen display; `computer_use` exposes windows or a
+  whole screen, not per-monitor capture.
+- **Native-detail cropping** — `rect` fractions crop before the 1400 px cap so small UI stays
+  sharp; `computer_use` has no crop (it offers SOM overlays and AX structure instead).
+- **Background minimized-window capture** — restores a minimized window without activation
+  for the frame and minimizes it again; `computer_use`'s capture lane targets on-screen
+  windows, and its background-first input does not promise minimized pixel capture.
+- **Watched-source context** — a watched-source snapshot carries the latest watch description
+  and watched flag; `computer_use` returns pixels/AX only.
+- **User-scoped privacy hand-over** — Capture control is a deliberate choice: Model plus
+  **Any Source** or **Chosen Source** (only the sidebar-chosen source, running watch
+  required); `computer_use` uses per-action approval and has no persistent source scope.
+- **Ambient awareness** — continuous watch descriptions ride turns under Rides-your-turns
+  (`on mention` default); `computer_use` is on-demand only.
+
 ## Features
 
 - **Display capture** — grabs whole displays: a GDI screen grab on Windows, `import`/`grim` or the desktop portal on Linux

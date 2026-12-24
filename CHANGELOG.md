@@ -3,6 +3,25 @@
 All notable changes to this plugin. Nothing before the first public release was published, so
 `1.0.0` covers the whole plugin as shipped.
 
+## [2.7.9] - 2026-12-23
+
+### Changed
+- **Closed-eye eyelashes now use the swept-fan style (idea A).** Choose-source has five
+  curved Bezier lashes instead of seven straight ticks — outer lashes sweep outward and are
+  longer, the center lash is shorter, each at `strokeWidth 0.9` and `opacity 0.58` so it sits
+  quieter than the 2 px lids. Stop gets three curved lashes in the same style (outer + short
+  center + outer, `strokeWidth 0.9`, `opacity 0.58`). The edge-to-edge lids are unchanged.
+- **Positioning updated with the advantages over computer use** in README (new “How it goes
+  beyond computer use” section), `plugin.yaml`, `dashboard/manifest.json`, and the GitHub
+  repository description: webcam capture, per-monitor grabs, native-detail crops, background
+  minimized-window capture, watched-source context, and the user-chosen Any/Chosen Source
+  privacy scope (plus ambient watching).
+
+### Tests
+- Pane test + harness `pane.mjs` (51/51) assert the five/three curved lash paths, `0.9`
+  strokeWidth, `0.58` opacity, and absence of the old straight ticks/extra lashes. Full suite
+  green; ruff clean; `hermes plugins validate` passed; JS OK.
+
 ## [2.7.8] - 2026-12-23
 
 ### Changed
