@@ -36,6 +36,7 @@ import asyncio
 import base64
 import io
 import json
+import math
 import os
 import re
 
@@ -1922,7 +1923,9 @@ class _Engine:
     def __init__(self) -> None:
         self._lock = threading.Lock()
         self._thread: Optional[threading.Thread] = None
+        self._gen = 0  # increments on every start/stop: stale loops become no-ops
         self._stop = threading.Event()
+        self._rt = threading.local()  # per-thread run context (stop event, gen, source)
         self.monitor: Optional[dict[str, Any]] = None
         self.interval_ms = DEFAULT_INTERVAL_MS
         self.threshold = DEFAULT_THRESHOLD
@@ -2031,11 +2034,14 @@ class _Engine:
         )
         self._stop = threading.Event()
         with self._lock:
+            self._gen += 1
+            gen = self._gen
+            stop_event = self._stop
             self.monitor = source
             requested = int(interval_ms)
             # A watch always checks on a rhythm: manual was retired with the always-present
             # composer snapshot tools, so anything under the floor becomes the floor.
-            self.interval_ms = max(500, requested)
+            self.interval_ms = max(500, min(600_000, requested))
             self.threshold = min(100.0, max(0.0, float(threshold)))
             self.count = 0
             self.skipped = 0
@@ -2053,13 +2059,20 @@ class _Engine:
             self.source_missing = False
             self.grab_method = ""
             self.started_at = time.time()
-        self._thread = threading.Thread(target=self._run_guarded, name="peripheral-vision", daemon=True)
+        self._thread = threading.Thread(
+            target=self._run_guarded,
+            args=(stop_event, gen, source),
+            name="peripheral-vision",
+            daemon=True,
+        )
         self._thread.start()
         _write_json(STATUS_PATH, {**self.status(), "v": 1})
         return self.status()
 
     def stop(self) -> dict[str, Any]:
-        self._stop.set()
+        with self._lock:
+            self._gen += 1  # invalidate any in-flight loop, even if the join below times out
+            self._stop.set()
         # Let the device go before joining: the running read fails fast, the LED goes off promptly,
         # and the join is not left waiting on a native call that can take seconds.
         release_camera()  # a watched camera must not keep its LED on
@@ -2081,39 +2094,65 @@ class _Engine:
         """
         requested = int(interval_ms)
         with self._lock:
-            self.interval_ms = max(500, requested)
+            self.interval_ms = max(500, min(600_000, requested))
         self._publish()
         return self.interval_ms
 
+    # -- run context ------------------------------------------------------
+    def _run_stop(self) -> threading.Event:
+        stop = getattr(self._rt, "stop", None)
+        return stop if isinstance(stop, threading.Event) else self._stop
+
+    def _run_gen(self) -> int:
+        gen = getattr(self._rt, "gen", None)
+        return self._gen if gen is None else int(gen)
+
+    def _run_source(self) -> dict[str, Any]:
+        source = getattr(self._rt, "source", None)
+        return source if isinstance(source, dict) else (self.monitor or {})
+
     # -- loop -------------------------------------------------------------
     def _run(self) -> None:
-        while not self._stop.is_set():
+        stop_event = self._run_stop()
+        gen = self._run_gen()
+        source = self._run_source()
+
+        def stale() -> bool:
+            return stop_event.is_set() or gen != self._gen
+
+        while not stale():
             if _consume_stop_request():
                 # The plugin can be unloaded in the OTHER process (its agent half), which
                 # cannot reach this engine and cannot stop it directly. Honoring the request
                 # here is what actually ends the watch and releases the camera.
                 self.last_error = "stopped: the plugin was unloaded"
                 _append_log({"ts": time.time(), "event": "stop_requested"})
-                self._stop.set()
+                stop_event.set()
                 break
             started = time.time()
             try:
                 try:
-                    img = _grab(self.monitor or {})
+                    img = _grab(source)
                 except _SourceMinimized as exc:  # waiting on you, not failing: keep the watch alive
+                    if stale():
+                        break
                     self.waiting = str(exc)[:300]
                     self.last_error = self.waiting
                     self.source_failures = 0
                     self._publish()
-                    self._sleep(started)
+                    self._sleep(started, stop_event)
                     continue
                 except Exception as exc:  # the source itself: report, retry, never substitute
-                    self._on_source_failure(exc)
-                    if self._stop.is_set():
+                    if stale():
+                        break
+                    self._on_source_failure(exc, stop_event)
+                    if stop_event.is_set() or stale():
                         break
                     self._publish()
-                    self._sleep(started)
+                    self._sleep(started, stop_event)
                     continue
+                if stale():
+                    break
                 self.source_failures = 0
                 self.source_missing = False
                 self.waiting = _grab_waiting()  # e.g. "minimized — showing its last frame"
@@ -2122,29 +2161,35 @@ class _Engine:
                 # plus PNG encode below costs ~100 ms and most ticks change nothing, so they are paid
                 # only when a frame actually moves — or when the preview copy has gone stale.
                 thumb = _thumb_bytes(_fast_small(img))
+                if stale():
+                    break
                 previous_thumb = self._last_thumb
                 self._last_thumb = thumb
                 unchanged = previous_thumb is not None and (
                     _similarity_bytes(previous_thumb, thumb) >= self.threshold
                 )
-                stale = (
+                stale_preview = (
                     self.last_png is None
                     or (time.time() - self._published_at) >= PREVIEW_MAX_AGE_S
                 )
-                if unchanged and not stale:
+                if unchanged and not stale_preview:
                     self.skipped += 1
                     self._publish()
-                    self._sleep(started)
+                    self._sleep(started, stop_event)
                     continue
                 png = _png_bytes(_publish_copy(img, _watch_intake()))
+                if stale():
+                    break
                 self.last_png = png
                 self.frame_seq += 1
                 self._published_at = time.time()
                 if unchanged:  # preview refresh only: nothing new to describe
                     self._publish()
-                    self._sleep(started)
+                    self._sleep(started, stop_event)
                     continue
                 description = _describe(png)
+                if stale():
+                    break
                 self.count += 1
                 self.last_description = description
                 self.last_at = time.time()
@@ -2156,40 +2201,57 @@ class _Engine:
                     {
                         "ts": self.last_at,
                         "iso": time.strftime("%Y-%m-%dT%H:%M:%S", time.localtime(self.last_at)),
-                        "source": (self.monitor or {}).get("label"),
+                        "source": source.get("label"),
                         "seconds": self.last_seconds,
                         "describer": _LAST_DESCRIBER or None,
                         "description": description,
                     }
                 )
             except _NeedsVisionModel as exc:  # capability, not a transient failure: prompt
+                if stale():
+                    break
                 self.needs_vision = True
                 self.vision_error = str(exc)[:400]
                 self.last_error = str(exc)[:400]
             except Exception as exc:  # keep the loop alive, surface the reason
+                if stale():
+                    break
                 self.needs_vision = False
                 self.vision_error = ""
                 self.last_error = f"{type(exc).__name__}: {exc}"[:400]
             self._publish()
-            self._sleep(started)
+            self._sleep(started, stop_event)
 
         # The loop is over — stop event, unload request, or repeated capture failure. Releasing the
         # source and publishing the TERMINAL state belongs to _run_guarded, which does it on every
         # exit path, including one this loop cannot catch.
 
-    def _run_guarded(self) -> None:
+    def _run_guarded(
+        self,
+        stop_event: Optional[threading.Event] = None,
+        gen: Optional[int] = None,
+        source: Optional[dict[str, Any]] = None,
+    ) -> None:
         """Run the loop, and publish the terminal state however it ends — including a crash.
 
-        The agent half runs in a different process and gates context injection on
-        status["running"], so a loop that dies unexpectedly must not leave `running: true` behind:
-        before this wrapper existed, a crash left the last live reading on disk and the flag with
-        it. Writing `running: false` plus a final heartbeat covers every exit — clean stop, unload
-        request, and the loop dying on an exception it did not catch. Readers still verify the
-        heartbeat (see STATUS_HEARTBEAT_MAX_AGE_S); this is the writer's half of that one rule.
+        Each run carries its own stop event and generation, so a slow loop from a previous
+        start/stop pair can never see a fresh unset event after the engine restarted, keep
+        running, or close the camera / overwrite status owned by the new run. That race was
+        real: `stop()` joins for only 2 s, so a thread stuck in a native camera read or a slow
+        describe outlived the join and resumed under the new event. The stale generation exits
+        at the next checkpoint and cleanly bows out (no release, no terminal write, no publish).
         """
+        stop_event = self._stop if stop_event is None else stop_event
+        gen = self._gen if gen is None else gen
+        source = self.monitor if source is None else source
+        self._rt.stop = stop_event
+        self._rt.gen = gen
+        self._rt.source = source
         try:
             self._run()
         except BaseException as exc:  # incl. SystemExit: the file must not outlive the loop
+            if gen != self._gen:
+                return
             self.last_error = f"{type(exc).__name__}: {exc}"[:400]
             import traceback  # noqa: PLC0415 - only needed on the crash path
 
@@ -2202,14 +2264,17 @@ class _Engine:
                 }
             )
         finally:
-            try:
-                release_camera()
-            except Exception:  # best-effort: releasing must never eat the terminal write
-                pass
-            self.heartbeat_at = time.time()
-            _write_json(STATUS_PATH, {**self.status(), "running": False, "v": 1})
+            if gen == self._gen:
+                try:
+                    release_camera()
+                except Exception:  # best-effort: releasing must never eat the terminal write
+                    pass
+                self.heartbeat_at = time.time()
+                _write_json(STATUS_PATH, {**self.status(), "running": False, "v": 1})
 
-    def _on_source_failure(self, exc: Exception) -> None:
+    def _on_source_failure(
+        self, exc: Exception, stop_event: Optional[threading.Event] = None
+    ) -> None:
         """A capture failed. Retry a few times, then stop with the reason (no substitution)."""
         self.source_failures += 1
         self.source_missing = isinstance(exc, _SourceGone)
@@ -2218,18 +2283,22 @@ class _Engine:
             self.last_error = (
                 f"stopped after {self.source_failures} failed captures — {detail}"
             )[:400]
-            self._stop.set()
+            (stop_event if stop_event is not None else self._stop).set()
         else:
             self.last_error = detail
 
-    def _sleep(self, started: float) -> None:
+    def _sleep(self, started: float, stop_event: Optional[threading.Event] = None) -> None:
         elapsed = (time.time() - started) * 1000
-        self._stop.wait(max(0.1, (self.interval_ms - elapsed) / 1000.0))
+        stop = stop_event if stop_event is not None else self._run_stop()
+        stop.wait(max(0.1, (self.interval_ms - elapsed) / 1000.0))
 
     def _publish(self) -> None:
         # Every tick refreshes the heartbeat, including ticks that describe nothing (unchanged
         # frame, failing source, minimized window). Liveness is the one thing this file must never
-        # lie about — see reconcile_stale_status() and STATUS_HEARTBEAT_MAX_AGE_S.
+        # lie about — see reconcile_stale_status() and STATUS_HEARTBEAT_MAX_AGE_S. A loop that has
+        # been superseded (old generation) publishes nothing.
+        if self._run_gen() != self._gen:
+            return
         self.heartbeat_at = time.time()
         _write_json(STATUS_PATH, {**self.status(), "v": 1})
 
@@ -2886,6 +2955,19 @@ async def post_start(payload: dict[str, Any] = Body(default={})) -> dict[str, An
             "ok": False,
             "error": "source_id is required — pick a display or app explicitly (the picker must prompt).",
         }
+    interval = _normalize_interval(payload.get("interval_ms") or DEFAULT_INTERVAL_MS)
+    if interval < 0:
+        return {"ok": False, "error": "interval_ms must be 500–600000"}
+    threshold_raw = payload.get("threshold")
+    if threshold_raw is None or threshold_raw == "":
+        threshold = DEFAULT_THRESHOLD
+    else:
+        try:
+            threshold = float(threshold_raw)
+        except (TypeError, ValueError):
+            return {"ok": False, "error": "threshold must be a number"}
+        if not math.isfinite(threshold):
+            return {"ok": False, "error": "threshold must be a finite number"}
     # A pick resolves without enumerating: a camera id carries its own index (and displays are cheap
     # ctypes). Probing here opened the very devices the engine was about to need — seconds per pick —
     # and a flaky probe answered "unknown source_id" for a webcam that was plainly there, so the pane
@@ -2906,8 +2988,6 @@ async def post_start(payload: dict[str, Any] = Body(default={})) -> dict[str, An
         return {"ok": False, "error": f"unknown source_id {source_id!r}", "sources": sources}
     if (chosen.get("kind") or "") == "camera":
         abort_camera_probe()  # free the device before the watch takes it
-    interval = int(payload.get("interval_ms") or DEFAULT_INTERVAL_MS)
-    threshold = float(payload.get("threshold") or DEFAULT_THRESHOLD)
     session_id = str(payload.get("session_id") or payload.get("session") or "").strip()
     # Starting a watch can join the previous watch thread, which may be in the middle of a native
     # camera read — that join must never happen on the event loop, or the pane freezes and the app
@@ -3100,7 +3180,6 @@ async def post_snap_stop(payload: dict[str, Any] = Body(default={})) -> dict[str
 async def get_preview(
     width: int = 640, hwnd: int = 0, source_id: str = ""
 ) -> dict[str, Any]:
-    width = max(1, width)  # guard: 0 or negative → resize((0,0)) crash
     """The pane's thumbnail: the frame being watched, or one source on request.
 
     With ``source_id`` (or the older ``hwnd``) it previews a listed source instead of the watch —
@@ -3112,13 +3191,12 @@ async def get_preview(
     Picker previews (``source_id`` / ``hwnd``) bypass the selection gate — they are metadata, not
     the watched frame, and the picker must show them before any source is chosen.
     """
+    width = max(1, width)  # guard: 0 or negative → resize((0,0)) crash
     picker_preview = bool(source_id) or bool(hwnd)
     if not picker_preview:
         refused = _selection_refusal()
         if refused:
             return refused
-    method = ENGINE.grab_method
-    waiting = ENGINE.waiting
     if picker_preview:
         # Resolve the source: source_id covers every kind; hwnd is the older window-only form.
         source = None

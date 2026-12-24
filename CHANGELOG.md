@@ -3,6 +3,33 @@
 All notable changes to this plugin. Nothing before the first public release was published, so
 `1.0.0` covers the whole plugin as shipped.
 
+## [2.8.4] - 2026-12-23
+
+### Fixed
+- **Watch-engine lifecycle race.** `stop()` only joins the capture thread for 2 s; a loop
+  stuck in a native camera read or a slow describe outlived the join, and a restart then
+  swapped in a fresh unset `_stop` event so the old loop resumed alongside the new watch —
+  able to grab the new source, publish over its status, and on exit release the new watch's
+  camera / write a terminal status. Each run now owns a per-thread stop event, generation
+  number and source; `start()` increments the generation, `stop()` invalidates the current
+  generation, stale loops exit at the next checkpoint without publishing, writing terminal
+  status, or releasing the camera, and `_publish` ignores stale runs.
+- **`POST /start` input validation before source resolution.** Invalid or out-of-range
+  `interval_ms` (`500–600000`) and non-numeric/non-finite `threshold` now return
+  `{"ok": false, "error": ...}` before resolving/probing a source (previously `ValueError`
+  / 500, and a camera probe could be aborted for a rejected request). `_Engine.start()` and
+  `set_interval()` also cap the interval at 600 000 ms.
+- **`GET /preview` docstring/dead locals.** Moved the docstring back to the first statement
+  (it was previously unreachable as `__doc__`) and removed unused outer `method`/`waiting`
+  locals in the picker path.
+
+### Tests
+- New `tests/test_engine_lifecycle.py` (5 tests): stale generations never publish/write/
+  release, restarts get fresh generation + stop event, a loop superseded mid-grab exits
+  before mutating state and keeps its original source, `/start` rejects bad interval/
+  threshold before resolving a source, and the engine caps huge intervals. Full suite
+  **428 passed / 1 skipped**; ruff clean; `hermes plugins validate` passed; JS OK; harnesses green.
+
 ## [2.8.3] - 2026-12-23
 
 ### Changed
