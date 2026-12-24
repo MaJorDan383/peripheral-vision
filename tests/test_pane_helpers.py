@@ -151,7 +151,8 @@ def test_the_sidebar_pane_is_hide_only_chrome_with_a_fancy_title() -> None:
     Hide-only is what replaces a ✕ for standing sidebar tabs: closing the only pane of a
     single-pane plugin disables the whole plugin, so the app's own Hide row / auto ⌘K
     "Toggle strip tab" command take that role (and persist it). The tab carries the eye glyph
-    and a two-tone title; the pane body leads with an accent eye badge and gradient title.
+    and a two-tone title; the pane body leads with a small neutral eye badge and a solid
+    two-tone title (accent + status dot only while live — no gradient text fill).
     """
     pane = PANE.read_text(encoding="utf-8")
 
@@ -165,6 +166,35 @@ def test_the_sidebar_pane_is_hide_only_chrome_with_a_fancy_title() -> None:
     assert "className: 'hermes-pv-choose-row'," in pane
     assert "className: `hermes-pv-eye-btn${running ? ' is-live' : ''}`," in pane
     assert ".hermes-pv-eye-btn{" in pane
+    # Option A: neutral 24px badge at rest, solid two-tone wordmark, live dot when running.
+    assert "background-clip:text" not in pane and "-webkit-text-fill-color" not in pane
+    assert "children: 'Peripheral'" in pane
+    assert "className: 'hermes-pv-head-accent', children: 'Vision'" in pane
+    assert "className: 'hermes-pv-head-live-dot', 'aria-hidden': true" in pane
+    assert "'aria-label': running ? 'Peripheral Vision — live' : 'Peripheral Vision'," in pane
+
+
+def test_sidebar_header_is_neutral_at_rest_with_solid_two_tone_title_and_live_dot() -> None:
+    """Design A for the header: the 24 px eye badge is neutral at rest and accent/glow only
+    while live; the title is solid two-tone text (Peripheral + accent Vision) so it matches
+    the tab label and cannot wash out like -webkit-text-fill-color gradient text; a 6 px
+    accent status dot appears beside it while the watch runs."""
+    pane = PANE.read_text(encoding="utf-8")
+    assert ".hermes-pv-head{display:flex;align-items:center;justify-content:center;gap:8px;min-width:0}" in pane
+    badge = next(line for line in pane.splitlines() if line.startswith(".hermes-pv-head-badge{"))
+    assert "width:24px;height:24px" in badge and "border-radius:8px" in badge
+    assert "background:color-mix(in srgb,var(--ui-text-primary) 5%,transparent)" in badge
+    assert "box-shadow:inset 0 0 0 1px var(--ui-stroke-secondary)" in badge
+    assert "background:linear-gradient" not in badge
+    assert ".hermes-pv-head-badge .codicon{font-size:14px;line-height:1}" in pane
+    assert ".hermes-pv-head.is-live .hermes-pv-head-badge{background:color-mix(in srgb,var(--ui-accent) 18%,transparent);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--ui-accent) 42%,transparent),0 0 14px -6px var(--ui-accent)}" in pane
+    title = next(line for line in pane.splitlines() if line.startswith(".hermes-pv-head-title{"))
+    assert "display:inline-flex;align-items:baseline;gap:.28em" in title
+    assert "font-size:0.9375rem;font-weight:600;letter-spacing:.012em;line-height:1.15" in title
+    assert "color:var(--ui-text-primary)" in title
+    assert "background" not in title and "text-fill" not in title
+    assert ".hermes-pv-head-accent{font-weight:700;color:var(--ui-accent)}" in pane
+    assert ".hermes-pv-head-live-dot{display:inline-block;width:6px;height:6px;flex:0 0 auto;border-radius:50%;background:var(--ui-accent);box-shadow:0 0 0 3px color-mix(in srgb,var(--ui-accent) 16%,transparent)}" in pane
 
 
 def test_the_chip_owns_the_sidebar_toggle_on_a_host_without_dismiss_pane() -> None:
@@ -371,7 +401,7 @@ def test_the_source_button_is_a_centered_eye_shaped_oval() -> None:
     row so the eye stays dead-center."""
     pane = PANE.read_text(encoding="utf-8")
     # Centering: header row centered, button row centered, stop row centered.
-    assert ".hermes-pv-head{display:flex;align-items:center;justify-content:center;gap:9px;min-width:0}" in pane
+    assert ".hermes-pv-head{display:flex;align-items:center;justify-content:center;gap:8px;min-width:0}" in pane
     assert ".hermes-pv-choose-row{display:flex;justify-content:center}" in pane
     assert ".hermes-pv-subrow{display:flex;justify-content:center}" in pane
     # Eye shape: an ellipse outline (50% border-radius) on a wide, short button.

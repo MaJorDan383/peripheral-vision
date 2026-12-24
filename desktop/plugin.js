@@ -1497,13 +1497,23 @@ function PeripheralVisionPane({ ctx }) {
       // (own classes — Tailwind never compiled this file), on theme variables only.
       jsxs('div', {
         className: `hermes-pv-head${running ? ' is-live' : ''}`,
+        'aria-label': running ? 'Peripheral Vision — live' : 'Peripheral Vision',
         children: [
           jsx('span', {
             className: 'hermes-pv-head-badge',
             'aria-hidden': true,
             children: jsx(Codicon, { name: 'eye' })
           }),
-          jsx('span', { className: 'hermes-pv-head-title', children: 'Peripheral Vision' })
+          jsxs('span', {
+            className: 'hermes-pv-head-title',
+            children: [
+              jsx('span', { children: 'Peripheral' }),
+              jsx('span', { className: 'hermes-pv-head-accent', children: 'Vision' })
+            ]
+          }),
+          running
+            ? jsx('span', { className: 'hermes-pv-head-live-dot', 'aria-hidden': true })
+            : null
         ]
       }),
 
@@ -2004,7 +2014,7 @@ const CHIP_CSS = `
 .hermes-pv-chip-icon{display:flex;align-items:center;justify-content:center;width:12px;height:12px;flex-shrink:0;overflow:hidden}
 .hermes-pv-chip-icon svg{width:12px;height:12px}
 .hermes-pv-chip-label{white-space:nowrap;font-variant-numeric:tabular-nums}
-.hermes-pv-head{display:flex;align-items:center;justify-content:center;gap:9px;min-width:0}
+.hermes-pv-head{display:flex;align-items:center;justify-content:center;gap:8px;min-width:0}
 .hermes-pv-choose-row{display:flex;justify-content:center}
 .hermes-pv-eye-btn{position:relative;display:inline-flex;align-items:center;justify-content:center;gap:7px;min-width:11.25rem;height:2.25rem;margin:0 auto;padding:0 1.75rem;border:1px solid color-mix(in srgb,var(--ui-accent) 44%,transparent);border-radius:50%!important;background:linear-gradient(180deg,color-mix(in srgb,var(--ui-accent) 22%,transparent),color-mix(in srgb,var(--ui-accent) 7%,transparent))!important;color:var(--ui-text-primary)!important;font-family:inherit;font-size:0.8125rem!important;font-weight:600!important;line-height:1!important;letter-spacing:.015em!important;white-space:nowrap;cursor:pointer;box-shadow:inset 0 1px 0 color-mix(in srgb,var(--ui-text-primary) 9%,transparent),inset 0 0 0 1px color-mix(in srgb,var(--ui-accent) 22%,transparent),0 4px 14px -7px color-mix(in srgb,var(--ui-accent) 62%,transparent);transition:transform .16s ease,box-shadow .18s ease,background .18s ease;appearance:none;-webkit-appearance:none}
 .hermes-pv-eye-btn:hover:not(:disabled){transform:translateY(-1px);background:linear-gradient(180deg,color-mix(in srgb,var(--ui-accent) 30%,transparent),color-mix(in srgb,var(--ui-accent) 10%,transparent))!important;box-shadow:inset 0 1px 0 color-mix(in srgb,var(--ui-text-primary) 12%,transparent),inset 0 0 0 1px color-mix(in srgb,var(--ui-accent) 40%,transparent),0 6px 18px -7px color-mix(in srgb,var(--ui-accent) 78%,transparent)}
@@ -2046,10 +2056,12 @@ const CHIP_CSS = `
 .hermes-pv-info-note{padding-left:9px;color:var(--ui-text-quaternary);overflow-wrap:anywhere}
 .hermes-pv-info-watch{display:inline-flex;align-items:center;gap:6px;padding-left:9px;font-weight:500;color:var(--ui-text-tertiary)}
 .hermes-pv-info-watch .codicon{font-size:0.875rem;line-height:1;color:var(--ui-accent)}
-.hermes-pv-head-badge{display:flex;align-items:center;justify-content:center;width:26px;height:26px;flex:0 0 auto;border-radius:9px;color:var(--ui-accent);background:linear-gradient(145deg,color-mix(in srgb,var(--ui-accent) 24%,transparent),color-mix(in srgb,var(--ui-accent) 6%,transparent));box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--ui-accent) 30%,transparent);transition:box-shadow .18s ease,background .18s ease}
-.hermes-pv-head-badge .codicon{font-size:15px;line-height:1}
-.hermes-pv-head.is-live .hermes-pv-head-badge{background:linear-gradient(145deg,color-mix(in srgb,var(--ui-accent) 38%,transparent),color-mix(in srgb,var(--ui-accent) 10%,transparent));box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--ui-accent) 48%,transparent),0 0 16px -5px var(--ui-accent)}
-.hermes-pv-head-title{font-size:0.9375rem;font-weight:600;letter-spacing:.02em;line-height:1.15;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:var(--ui-text-primary);background:linear-gradient(92deg,var(--ui-text-primary) 38%,var(--ui-accent) 120%);-webkit-background-clip:text;background-clip:text;-webkit-text-fill-color:transparent}
+.hermes-pv-head-badge{display:flex;align-items:center;justify-content:center;width:24px;height:24px;flex:0 0 auto;border-radius:8px;color:var(--ui-accent);background:color-mix(in srgb,var(--ui-text-primary) 5%,transparent);box-shadow:inset 0 0 0 1px var(--ui-stroke-secondary);transition:box-shadow .18s ease,background .18s ease}
+.hermes-pv-head-badge .codicon{font-size:14px;line-height:1}
+.hermes-pv-head.is-live .hermes-pv-head-badge{background:color-mix(in srgb,var(--ui-accent) 18%,transparent);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--ui-accent) 42%,transparent),0 0 14px -6px var(--ui-accent)}
+.hermes-pv-head-title{display:inline-flex;align-items:baseline;gap:.28em;min-width:0;font-size:0.9375rem;font-weight:600;letter-spacing:.012em;line-height:1.15;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:var(--ui-text-primary)}
+.hermes-pv-head-accent{font-weight:700;color:var(--ui-accent)}
+.hermes-pv-head-live-dot{display:inline-block;width:6px;height:6px;flex:0 0 auto;border-radius:50%;background:var(--ui-accent);box-shadow:0 0 0 3px color-mix(in srgb,var(--ui-accent) 16%,transparent)}
 .hermes-pv-tab-title{display:inline-flex;align-items:baseline;gap:.28em;font-weight:600;letter-spacing:.012em;white-space:nowrap}
 .hermes-pv-tab-accent{font-weight:700;color:var(--ui-accent)}
 .hermes-pv-snap-tools{display:inline-flex;align-items:center;gap:inherit}

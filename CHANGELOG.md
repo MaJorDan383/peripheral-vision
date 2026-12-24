@@ -3,6 +3,26 @@
 All notable changes to this plugin. Nothing before the first public release was published, so
 `1.0.0` covers the whole plugin as shipped.
 
+## [2.7.7] - 2026-12-23
+
+### Changed
+- **Sidebar header refined (design option A).** Header row gap tightened to `8px`. The eye
+  badge is now a `24px` / `8px`-radius neutral chip at rest (`--ui-text-primary` 5 % fill,
+  `--ui-stroke-secondary` inset ring, `14px` glyph) and only gains the accent `18 %` fill,
+  `42 %` accent ring and `14px` glow while `is-live`. The title is a solid **two-tone
+  wordmark** — `Peripheral` in `--ui-text-primary` + `Vision` accent at 700 weight,
+  `0.9375rem` / 600 tracking `.012em` — matching the tab label and replacing the fragile
+  gradient `-webkit-text-fill-color` fill. While running, a `6px` accent status dot with a
+  `3px` 16 % halo appears beside the title; the header's `aria-label` reads
+  “Peripheral Vision — live” in that state.
+
+### Tests
+- `tests/test_pane_helpers.py`: new header test + assertions cover the neutral 24px badge,
+  live-only accent badge, solid two-tone markup/CSS (no `background-clip` or
+  `-webkit-text-fill-color`), live dot, aria-label, and 8 px header gap. Harness `pane.mjs`
+  51/51 checks the two-tone title tree and header CSS. Full suite green; ruff clean;
+  `hermes plugins validate` passed; JS OK.
+
 ## [2.7.6] - 2026-12-23
 
 ### Changed
