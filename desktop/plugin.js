@@ -1012,7 +1012,26 @@ function SnapshotTools({ ctx }) {
                 className: `hermes-pv-capture-opt is-model${modelSnapshotsOn ? ' is-on' : ''}`,
                 onClick: pickModel,
                 children: [
-                  jsx(Codicon, { name: 'copilot', size: '0.8125rem' }),
+                  jsx('svg', {
+                    viewBox: '0 0 16 16',
+                    fill: 'none',
+                    stroke: 'currentColor',
+                    strokeWidth: 1.35,
+                    strokeLinecap: 'round',
+                    strokeLinejoin: 'round',
+                    'aria-hidden': true,
+                    className: 'hermes-pv-model-glyph',
+                    children: [
+                      jsx('path', { d: 'M1.5 8.7c1.4-2.4 3.7-3.7 6.5-3.7 1.1 0 2.1.2 3 .5' }),
+                      jsx('path', { d: 'M14.5 8.7c-.7 1.2-1.7 2.2-2.9 2.9-1.1.6-2.3.9-3.6.9-2.8 0-5.1-1.3-6.5-3.8z' }),
+                      jsx('circle', { cx: 8, cy: 8.7, r: 1.9 }),
+                      jsx('path', {
+                        d: 'M12.2 1.9l.55 1.5 1.5.55-1.5.55-.55 1.5-.55-1.5-1.5-.55 1.5-.55z',
+                        fill: 'currentColor',
+                        stroke: 'none'
+                      })
+                    ]
+                  }),
                   jsx('span', { children: 'Model' })
                 ]
               })
@@ -1492,18 +1511,12 @@ function PeripheralVisionPane({ ctx }) {
   return jsxs('div', {
     className: 'flex h-full flex-col gap-2 p-3 text-sm',
     children: [
-      // The plugin's identity at the top of the pane: an accent eye badge that lights up
-      // while the watch runs, beside a gradient title. Both live on the plugin stylesheet
-      // (own classes — Tailwind never compiled this file), on theme variables only.
+      // The plugin's identity at the top of the pane: a solid two-tone wordmark with a live
+      // dot when the watch runs (no glyph — the eye artwork lives on the button below).
       jsxs('div', {
         className: `hermes-pv-head${running ? ' is-live' : ''}`,
         'aria-label': running ? 'Peripheral Vision — live' : 'Peripheral Vision',
         children: [
-          jsx('span', {
-            className: 'hermes-pv-head-badge',
-            'aria-hidden': true,
-            children: jsx(Codicon, { name: 'eye' })
-          }),
           jsxs('span', {
             className: 'hermes-pv-head-title',
             children: [
@@ -2052,9 +2065,6 @@ const CHIP_CSS = `
 .hermes-pv-info-note{padding-left:9px;color:var(--ui-text-quaternary);overflow-wrap:anywhere}
 .hermes-pv-info-watch{display:inline-flex;align-items:center;gap:6px;padding-left:9px;font-weight:500;color:var(--ui-text-tertiary)}
 .hermes-pv-info-watch .codicon{font-size:0.875rem;line-height:1;color:var(--ui-accent)}
-.hermes-pv-head-badge{display:flex;align-items:center;justify-content:center;width:24px;height:24px;flex:0 0 auto;border-radius:8px;color:var(--ui-accent);background:color-mix(in srgb,var(--ui-text-primary) 5%,transparent);box-shadow:inset 0 0 0 1px var(--ui-stroke-secondary);transition:box-shadow .18s ease,background .18s ease}
-.hermes-pv-head-badge .codicon{font-size:14px;line-height:1}
-.hermes-pv-head.is-live .hermes-pv-head-badge{background:color-mix(in srgb,var(--ui-accent) 18%,transparent);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--ui-accent) 42%,transparent),0 0 14px -6px var(--ui-accent)}
 .hermes-pv-head-title{display:inline-flex;align-items:baseline;gap:.28em;min-width:0;font-size:0.9375rem;font-weight:600;letter-spacing:.012em;line-height:1.15;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:var(--ui-text-primary)}
 .hermes-pv-head-accent{font-weight:700;color:var(--ui-accent)}
 .hermes-pv-head-live-dot{display:inline-block;width:6px;height:6px;flex:0 0 auto;border-radius:50%;background:var(--ui-accent);box-shadow:0 0 0 3px color-mix(in srgb,var(--ui-accent) 16%,transparent)}
@@ -2067,6 +2077,7 @@ const CHIP_CSS = `
 .hermes-pv-capture-divider{display:block;flex:0 0 1px;width:1px;height:14px;margin:0 3px 0 0;border-radius:1px;background:color-mix(in srgb,var(--ui-text-primary) 16%,transparent)}
 .hermes-pv-capture-opt{display:inline-flex;align-items:center;justify-content:center;gap:4px;height:100%!important;margin:0!important;padding:0 9px!important;border:0!important;border-radius:0!important;background:transparent!important;appearance:none;font-family:inherit;font-size:0.6875rem!important;font-weight:600;line-height:1!important;letter-spacing:.01em;white-space:nowrap;color:var(--ui-text-tertiary)!important;cursor:pointer;transition:color .16s ease,background-color .16s ease,box-shadow .16s ease}
 .hermes-pv-capture-opt .codicon{font-size:0.8125rem;line-height:1;color:currentColor}
+.hermes-pv-capture-opt .hermes-pv-model-glyph{display:block;flex:0 0 auto;width:0.8125rem;height:0.8125rem;color:currentColor}
 .hermes-pv-capture-opt:hover{color:var(--ui-text-primary)!important}
 .hermes-pv-capture-opt.is-user{border-radius:999px 0 0 999px!important}
 .hermes-pv-capture-opt.is-model{border-radius:0 999px 999px 0!important}

@@ -3,6 +3,23 @@
 All notable changes to this plugin. Nothing before the first public release was published, so
 `1.0.0` covers the whole plugin as shipped.
 
+## [2.8.2] - 2026-12-23
+
+### Changed
+- **Composer Model pill icon is now a custom eye + sparkle mark.** Replaced the stock
+  `copilot` codicon with an inline 16×16 SVG (eye arc + pupil + four-point sparkle),
+  rendered at `0.8125rem` / 13 px via `.hermes-pv-model-glyph`, `currentColor` so it takes the
+  active accent; the User side keeps its `account` icon.
+- **Sidebar header eye icon removed.** The pane title now starts directly with the solid
+  two-tone **Peripheral Vision** wordmark (live status dot still appears while running);
+  `.hermes-pv-head-badge` markup/CSS removed, header `aria-label` unchanged.
+
+### Tests
+- Pane test + harness `pane.mjs` (51/51) assert the custom glyph paths/classes, absence of
+  the `copilot` codicon, no header badge or Codicon in the title row, and the kept title/dot.
+  `snap.mjs` 27/27 updated for the SVG child. Full suite green; ruff clean;
+  `hermes plugins validate` passed; JS OK.
+
 ## [2.8.1] - 2026-12-23
 
 ### Changed

@@ -161,7 +161,10 @@ def test_the_sidebar_pane_is_hide_only_chrome_with_a_fancy_title() -> None:
     assert "tabTitle: () => jsx(PaneTabTitle, {})" in pane
     assert "tabTitleText: () => 'Peripheral Vision'" in pane
     # The header's own classes live on the plugin stylesheet (Tailwind never compiles this file).
-    assert ".hermes-pv-head{" in pane and ".hermes-pv-head-badge{" in pane and ".hermes-pv-head-title{" in pane
+    assert ".hermes-pv-head{" in pane and ".hermes-pv-head-title{" in pane
+    assert "hermes-pv-head-badge" not in pane, "the eye icon before the title is removed"
+    header_block = pane[pane.index('className: `hermes-pv-head'):pane.index("className: 'hermes-pv-choose-row',")]
+    assert "Codicon" not in header_block, "no icon glyph in the title row"
     # The source button is a centered, eye-shaped oval on the plugin's own stylesheet.
     assert "className: 'hermes-pv-choose-row'," in pane
     assert "className: `hermes-pv-eye-btn${running ? ' is-live' : ''}`," in pane
@@ -174,20 +177,15 @@ def test_the_sidebar_pane_is_hide_only_chrome_with_a_fancy_title() -> None:
     assert "'aria-label': running ? 'Peripheral Vision — live' : 'Peripheral Vision'," in pane
 
 
-def test_sidebar_header_is_neutral_at_rest_with_solid_two_tone_title_and_live_dot() -> None:
-    """Design A for the header: the 24 px eye badge is neutral at rest and accent/glow only
-    while live; the title is solid two-tone text (Peripheral + accent Vision) so it matches
-    the tab label and cannot wash out like -webkit-text-fill-color gradient text; a 6 px
-    accent status dot appears beside it while the watch runs."""
+def test_sidebar_header_is_solid_two_tone_title_with_live_dot_and_no_badge() -> None:
+    """Header design A, minus the eye icon: the title is solid two-tone text (Peripheral +
+    accent Vision) so it matches the tab label and cannot wash out like -webkit-text-fill-color
+    gradient text; no badge sits before it; a 6 px accent status dot appears beside it while
+    the watch runs."""
     pane = PANE.read_text(encoding="utf-8")
+    assert "hermes-pv-head-badge" not in pane
+    assert ".hermes-pv-head-badge" not in pane
     assert ".hermes-pv-head{display:flex;align-items:center;justify-content:center;gap:8px;min-width:0}" in pane
-    badge = next(line for line in pane.splitlines() if line.startswith(".hermes-pv-head-badge{"))
-    assert "width:24px;height:24px" in badge and "border-radius:8px" in badge
-    assert "background:color-mix(in srgb,var(--ui-text-primary) 5%,transparent)" in badge
-    assert "box-shadow:inset 0 0 0 1px var(--ui-stroke-secondary)" in badge
-    assert "background:linear-gradient" not in badge
-    assert ".hermes-pv-head-badge .codicon{font-size:14px;line-height:1}" in pane
-    assert ".hermes-pv-head.is-live .hermes-pv-head-badge{background:color-mix(in srgb,var(--ui-accent) 18%,transparent);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--ui-accent) 42%,transparent),0 0 14px -6px var(--ui-accent)}" in pane
     title = next(line for line in pane.splitlines() if line.startswith(".hermes-pv-head-title{"))
     assert "display:inline-flex;align-items:baseline;gap:.28em" in title
     assert "font-size:0.9375rem;font-weight:600;letter-spacing:.012em;line-height:1.15" in title
@@ -315,7 +313,16 @@ def test_the_snapshot_tools_carry_capture_control() -> None:
     assert "jsx('span', { children: 'User' })" in pane
     assert "jsx('span', { children: 'Model' })" in pane
     assert "jsx(Codicon, { name: 'account', size: '0.8125rem' })" in pane
-    assert "jsx(Codicon, { name: 'copilot', size: '0.8125rem' })" in pane
+    assert "jsx(Codicon, { name: 'copilot', size: '0.8125rem' })" not in pane
+    # Custom eye + sparkle SVG for the Model side of the pill (idea A).
+    assert "className: 'hermes-pv-model-glyph'," in pane
+    assert "viewBox: '0 0 16 16'," in pane
+    assert "strokeWidth: 1.35," in pane
+    assert "jsx('path', { d: 'M1.5 8.7c1.4-2.4 3.7-3.7 6.5-3.7 1.1 0 2.1.2 3 .5' })" in pane
+    assert "jsx('circle', { cx: 8, cy: 8.7, r: 1.9 })" in pane
+    assert "d: 'M12.2 1.9l.55 1.5 1.5.55-1.5.55-.55 1.5-.55-1.5-1.5-.55 1.5-.55z'," in pane
+    assert "fill: 'currentColor'," in pane and "stroke: 'none'" in pane
+    assert ".hermes-pv-capture-opt .hermes-pv-model-glyph{display:block;flex:0 0 auto;width:0.8125rem;height:0.8125rem;color:currentColor}" in pane
     assert "name: modelSnapshotsOn ? 'unlock' : 'lock'" not in pane, "padlock glyphs are gone"
     # Capsule outline + important overrides (the lane's button rules outrank plain rules).
     assert ".hermes-pv-capture-switch{display:inline-flex;align-items:center;gap:0;height:1.75rem;padding:2px;border-radius:999px;border:1px solid var(--ui-stroke-secondary)" in pane
