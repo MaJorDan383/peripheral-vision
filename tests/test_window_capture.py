@@ -253,3 +253,117 @@ def test_the_capture_surface_is_compatible_with_the_screen(monkeypatch):
         "monochrome and every capture reads back black"
     )
     assert calls["size"] == (320, 180)
+
+
+# ── A covered window playing a video (on-demand still peek) ───────────────────────────────────
+# Chromium (Chrome, Edge, Vivaldi, Electron apps) stops painting an occluded window, so a
+# covered browser playing YouTube prints its frozen last frame — the blurred ambient backdrop —
+# through every capture API (PrintWindow, DWM thumbnail, WGC). An on-demand still therefore
+# reveals the window for a moment WITHOUT activation, grabs once it repaints, and puts it back
+# beneath the window that covered it. These tests pin that dance, the restore, and the fallback.
+
+
+def _frozen_frame() -> Image.Image:
+    """A still, dark page-like frame — what a covered browser keeps serving."""
+    img = Image.new("RGB", (16, 12), (18, 18, 22))
+    img.putpixel((3, 4), (70, 70, 80))
+    return img
+
+
+def _peek_win32(monkeypatch, calls: list, *, above: int = 77):
+    def SetWindowPos(*args):
+        calls.append(args)
+
+    def GetWindow(hwnd, cmd):
+        return above
+
+    user32 = SimpleNamespace(
+        IsWindow=lambda handle: True,
+        IsIconic=lambda handle: False,
+        SetWindowPos=SetWindowPos,
+        GetWindow=GetWindow,
+        SetForegroundWindow=lambda handle: pytest.fail("a peek must never activate the window"),
+    )
+    monkeypatch.setattr(
+        ctypes,
+        "windll",
+        SimpleNamespace(user32=user32, gdi32=SimpleNamespace(), kernel32=SimpleNamespace()),
+        raising=False,
+    )
+    monkeypatch.setattr(cw, "_is_blank", _is_blank)
+    return user32
+
+
+def test_an_on_demand_still_peeks_a_covered_window(monkeypatch):
+    """The covered browser serves its frozen frame, then repaints once it is revealed: the still
+    must return the LIVE frame and restore the window under the one that covered it."""
+    calls: list = []
+    _peek_win32(monkeypatch, calls)
+    monkeypatch.setattr(cw, "_window_is_on_top", lambda hwnd: False)
+    state = {"n": 0}
+
+    def printwindow(source):
+        state["n"] += 1
+        return _frozen_frame() if state["n"] < 3 else _content()
+
+    monkeypatch.setattr(cw, "_grab_window_printwindow", printwindow)
+    monkeypatch.setattr(cw, "_grab", lambda source: pytest.fail("the peek answered it — no plain grab"))
+
+    img = cw.grab_highres({"hwnd": 21, "kind": "window"})
+
+    assert _brightness(img) > 50, "the frozen/blurred frame was returned instead of the live one"
+    assert cw._GRAB_STATE.method == "revealed"
+    assert len(calls) == 2, "raise, then restore — nothing else"
+    assert calls[0][0].value == 21 and calls[0][1].value is None, "raise to the TOP of the z-order"
+    assert calls[0][6] & 0x0010, "SWP_NOACTIVATE: the peek must never steal focus"
+    assert calls[0][6] & 0x0001 and calls[0][6] & 0x0002, "no move, no resize"
+    assert calls[1][1].value == 77, "restored directly beneath the window that covered it"
+    assert calls[1][6] & 0x0010, "the restore must not activate either"
+
+
+def test_a_visible_window_is_not_peeked(monkeypatch):
+    """A visible window already paints live frames — no reveal, no z-order churn."""
+    calls: list = []
+    _peek_win32(monkeypatch, calls)
+    monkeypatch.setattr(cw, "_window_is_on_top", lambda hwnd: True)
+    monkeypatch.setattr(cw, "_grab_window_printwindow", lambda source: pytest.fail("no peek expected"))
+    monkeypatch.setattr(cw, "_grab", lambda source: _content())
+
+    img = cw.grab_covered({"hwnd": 22, "kind": "window"})
+
+    assert _brightness(img) > 50 and calls == []
+
+
+def test_a_covered_window_that_never_repaints_returns_its_own_frame(monkeypatch):
+    """Static content behind other windows has nothing fresher to show: the peek times out,
+    returns the window's own frame, and still puts the window back."""
+    calls: list = []
+    _peek_win32(monkeypatch, calls)
+    monkeypatch.setattr(cw, "_window_is_on_top", lambda hwnd: False)
+    monkeypatch.setattr(cw, "_grab_window_printwindow", lambda source: _frozen_frame())
+
+    img = cw._grab_window_peeked({"hwnd": 23, "kind": "window"}, timeout=0.08)
+
+    assert img.size == (16, 12), "the frozen frame itself is the honest answer"
+    assert len(calls) == 2 and calls[1][1].value == 77
+
+
+def test_a_failed_peek_restores_the_window_and_falls_back(monkeypatch):
+    """A peek that cannot print at all must raise out of the peek, restore the z-order in a
+    finally, and leave grab_covered on the plain grab."""
+    calls: list = []
+    _peek_win32(monkeypatch, calls)
+    monkeypatch.setattr(cw, "_window_is_on_top", lambda hwnd: False)
+
+    def broken(source):
+        raise RuntimeError("PrintWindow failed")
+
+    monkeypatch.setattr(cw, "_grab_window_printwindow", broken)
+    with pytest.raises(RuntimeError):
+        cw._grab_window_peeked({"hwnd": 24, "kind": "window"}, timeout=0.05)
+    assert len(calls) == 2 and calls[1][1].value == 77, "a failed peek still put the window back"
+
+    monkeypatch.setattr(cw, "_grab_window_peeked", broken)
+    monkeypatch.setattr(cw, "_grab", lambda source: _content())
+    img = cw.grab_covered({"hwnd": 24, "kind": "window"})
+    assert _brightness(img) > 50, "the plain grab is the fallback"

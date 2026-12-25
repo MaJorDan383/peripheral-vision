@@ -118,11 +118,26 @@ def grab_highres(source: dict):
     """Best-effort high-res frame for an ON-DEMAND snapshot (watch loop: use grab()).
 
     Windows: a minimized window is restored in the background without activation, captured at
-    full size, and re-minimized (see capture_windows.grab_highres); everywhere else, and for
-    non-minimized sources, this is the normal grab.
+    full size, and re-minimized (see capture_windows.grab_highres); a window other windows
+    cover is revealed for a moment without activation so its live frame is captured (see
+    capture_windows.grab_covered); everywhere else this is the normal grab.
     """
     be = _backend()
     fn = getattr(be, "grab_highres", None)
+    if fn is not None:
+        return fn(source)
+    return be.grab(source)
+
+
+def grab_covered(source: dict):
+    """On-demand still that sees a COVERED window's live content (watch loop: use grab()).
+
+    Windows: a restored window that other windows cover is raised to the top of the z-order
+    WITHOUT activation, captured once it repaints, and put back beneath the covering window
+    (see capture_windows.grab_covered). Everything else takes the normal grab.
+    """
+    be = _backend()
+    fn = getattr(be, "grab_covered", None)
     if fn is not None:
         return fn(source)
     return be.grab(source)

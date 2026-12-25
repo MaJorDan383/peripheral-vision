@@ -29,7 +29,9 @@ Rules that keep this from being a nuisance:
     one) or **Chosen Source** (only the source currently chosen in the pane, with a running
     watch). A frame reaches the model only as the result of its own snapshot call — never
     ambient, whatever the sharing mode. A minimized window is restored in the background
-    without activation for that grab and minimized again;
+    without activation for that grab and minimized again, and a window other windows cover is
+    revealed for a moment without activation: a covered Chromium browser stops painting, so
+    its plain capture is the frozen last frame (a playing video reads as a blur);
   * cap the text (the docs' spill path truncates anyway) and never raise —
     a broken state file must never slow down or break a turn.
 """
@@ -358,7 +360,8 @@ def build_context(
 # result of its own snapshot call. The capture backend is the same platform module the watch
 # uses, imported lazily so this half stays importable in a bare interpreter; minimized
 # windows go through capture.grab_highres (restored in the background without activation for
-# the grab, then minimized again).
+# the grab, then minimized again), and a window other windows cover is revealed for a moment
+# without activation so its live frame is captured (a covered Chromium browser stops painting).
 
 SNAPSHOT_TOOL_SCHEMA = {
     "name": SNAPSHOT_TOOL_NAME,
@@ -378,8 +381,11 @@ SNAPSHOT_TOOL_SCHEMA = {
         "the long edge (PV_MODEL_SNAP_MAX_EDGE): with no source_id it captures the source the "
         "user is watching (a running watch is required); with a source_id from action='list' "
         "it captures THAT source (Any Source scope only). A minimized window is restored in "
-        "the background without activation for the grab and minimized again; background "
-        "windows are captured at their own full size, not from a preview. Optionally crop "
+        "the background without activation for the grab and minimized again; a window other "
+        "windows cover is shown for a moment without activation so its live frame is captured "
+        "(a covered browser stops painting, so its video would otherwise read as a frozen "
+        "blur); background windows are captured at their own full size, not from a preview. "
+        "Optionally crop "
         "with rect (fractions 0..1, x/y from the top-left) to zoom into a region at native "
         "detail.\naction='list' returns the capturable sources (id, kind, label, size; windows "
         "also exe/minimized/foreground; the watched one is marked) without capturing anything "
@@ -479,9 +485,11 @@ def _model_snapshot_capture(source: dict[str, Any]) -> tuple[Any, str]:
     """Grab ``source`` for the model's snapshot through the plugin's capture facade.
 
     On-demand high-res path: a minimized window is restored in the background WITHOUT
-    activation, captured at full size and minimized again (capture.grab_highres); everything
-    else — monitors, cameras, background (occluded) windows, which PrintWindow already prints
-    at full size — takes the normal grab. Returns (PIL image, waiting note). Tests monkeypatch."""
+    activation, captured at full size and minimized again, and a window other windows cover is
+    revealed for a moment WITHOUT activation so its live frame is captured (capture.grab_highres)
+    — a covered Chromium browser stops painting, so its plain grab is the frozen last frame (a
+    playing video reads as a blur). Monitors, cameras and visible windows take the normal grab.
+    Returns (PIL image, waiting note). Tests monkeypatch."""
     capture = _capture_module()
     grab = getattr(capture, "grab_highres", None) or capture.grab
     img = grab(source)

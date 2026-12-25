@@ -1849,14 +1849,142 @@ def _grab_window_restored(source: dict[str, Any]):
             pass
 
 
+# ── Peeking a covered window (on-demand stills) ─────────────────────────────────────────────
+# Windows stops compositing a window once other windows cover it completely, and Chromium-based
+# browsers (Chrome, Edge, Vivaldi, Electron apps) go further: they stop drawing new frames for
+# an occluded window at all. A background browser playing a YouTube/video therefore prints its
+# LAST painted frame — a still page, or YouTube's blurred ambient backdrop — for as long as it
+# stays covered, no matter which capture API asks (PrintWindow, DWM thumbnail or Windows
+# Graphics Capture all return the same frozen frame). The only way to a LIVE frame is to show
+# the window for a moment: raise it to the top of the z-order WITHOUT activation, wait for its
+# content to repaint (a fresh composited frame — measured ~70 ms for a 4K Vivaldi playing
+# YouTube and for Edge playing a local test video), capture, and drop it straight back beneath
+# the window that covered it. The foreground window and input focus never change (every call is
+# SWP_NOACTIVATE). Used ONLY by on-demand stills (snapshots / crop captures): doing this on the
+# watch loop's cadence would flash a background window over the user's work every tick.
+
+_HWND_TOP = 0
+_GW_HWNDPREV = 3
+
+
+def _window_above(hwnd: int) -> int:
+    """The window immediately above ``hwnd`` in the z-order (0 when it is at the very top)."""
+    try:
+        user32 = ctypes.windll.user32
+        user32.GetWindow.restype = ctypes.c_void_p
+        user32.GetWindow.argtypes = [ctypes.c_void_p, ctypes.c_uint]
+        prev = user32.GetWindow(ctypes.c_void_p(hwnd), _GW_HWNDPREV)
+        return int(prev or 0)
+    except Exception:
+        return 0
+
+
+def _frame_signature(img) -> bytes:
+    """A tiny grey fingerprint of a frame — bytes only, no numpy (CI has none)."""
+    try:
+        return img.convert("L").resize((48, 30)).tobytes()
+    except Exception:
+        return b""
+
+
+def _signature_delta(a: bytes, b: bytes) -> float:
+    """Mean absolute grey difference between two :func:`_frame_signature` values."""
+    if not a or not b or len(a) != len(b):
+        return 0.0
+    return sum(abs(x - y) for x, y in zip(a, b)) / len(a)
+
+
+def _grab_window_peeked(source: dict[str, Any], timeout: float = 0.5):
+    """Live frame of a COVERED window: reveal it without activation, grab, put it back.
+
+    Raises it to the top of the non-topmost z-order with SWP_NOACTIVATE and polls PrintWindow
+    until the frame differs from the frozen one the covered window was serving (a live video
+    frame / a fresh page) or ``timeout`` expires — then restores it directly beneath the window
+    that covered it. Never activates the window, never touches WS_EX_TOPMOST, and the restore
+    runs in a finally so a failed grab cannot leave the window raised.
+    """
+    hwnd = int(source.get("hwnd") or 0)
+    if not hwnd:
+        raise RuntimeError("No hwnd in source")
+    user32 = ctypes.windll.user32
+    if not user32.IsWindow(ctypes.c_void_p(hwnd)):
+        raise _SourceGone()
+    flags = _SWP_NOSIZE | _SWP_NOMOVE | _SWP_NOACTIVATE | _SWP_NOOWNERZORDER
+    # The frozen frame the covered window currently serves is the baseline: the window counts
+    # as repainted once its frame moves away from it.
+    frozen = None
+    base = b""
+    try:
+        frozen = _grab_window_printwindow(source)
+        base = _frame_signature(frozen)
+    except Exception:
+        frozen, base = None, b""
+    above = _window_above(hwnd)
+    try:
+        user32.SetWindowPos(ctypes.c_void_p(hwnd), ctypes.c_void_p(_HWND_TOP), 0, 0, 0, 0, flags)
+        img = frozen
+        deadline = time.time() + max(0.05, float(timeout))
+        while True:
+            current = None
+            try:
+                current = _grab_window_printwindow(source)
+            except Exception:
+                current = None
+            if current is not None and not _is_blank(current):
+                img = current
+                sig = _frame_signature(current)
+                if base and sig and _signature_delta(sig, base) > 1.5:
+                    break  # repainted: this is a live frame, not the frozen one
+            if time.time() >= deadline:
+                break
+            time.sleep(0.04)
+        if img is None or _is_blank(img):
+            raise RuntimeError("peeked window printed a blank frame")
+        _GRAB_STATE.method = "revealed"
+        return img
+    finally:
+        target = above if above and above != hwnd else _HWND_BOTTOM
+        try:
+            user32.SetWindowPos(ctypes.c_void_p(hwnd), ctypes.c_void_p(target), 0, 0, 0, 0, flags)
+        except Exception:
+            pass
+
+
+def grab_covered(source: dict[str, Any]):
+    """On-demand still that sees a COVERED window's live content (see :func:`_grab_window_peeked`).
+
+    Only a restored window that other windows cover is peeked — a visible window, a minimized
+    window (its own restore path), a monitor or a camera takes the normal grab. Any failure in
+    the peek falls back to the normal grab, so this never turns a working still into an error.
+    """
+    kind = source.get("kind") or ("window" if source.get("hwnd") else "monitor")
+    if kind == "window" and int(source.get("hwnd") or 0):
+        hwnd = int(source.get("hwnd") or 0)
+        try:
+            user32 = ctypes.windll.user32
+            if (
+                user32.IsWindow(ctypes.c_void_p(hwnd))
+                and not user32.IsIconic(ctypes.c_void_p(hwnd))
+                and not _window_is_on_top(hwnd)
+            ):
+                try:
+                    return _grab_window_peeked({**source, "kind": "window"})
+                except Exception:
+                    pass
+        except Exception:
+            pass
+    return _grab(source)
+
+
 def grab_highres(source: dict[str, Any]):
     """Best-effort high-resolution frame for an ON-DEMAND snapshot.
 
     A minimized window is restored in the background without activation, captured at full size
     and put straight back to minimized (see :func:`_grab_window_restored`); any failure there
-    falls back to the normal grab (a minimized window's DWM thumbnail). Monitors, cameras and
-    windows that are not minimized take the normal grab — a background (occluded) window
-    already prints its own full-size pixels through PrintWindow.
+    falls back to the normal grab (a minimized window's DWM thumbnail). Any other window goes
+    through :func:`grab_covered`: a COVERED browser stops painting for an occluded window, so
+    its normal grab is the frozen last frame (a video reads as a blur) — the on-demand still
+    reveals it for a moment without activation instead. Monitors and cameras take the normal grab.
     """
     kind = source.get("kind") or ("window" if source.get("hwnd") else "monitor")
     if kind == "window" and int(source.get("hwnd") or 0):
@@ -1866,7 +1994,7 @@ def grab_highres(source: dict[str, Any]):
                 return _grab_window_restored({**source, "kind": "window"})
         except Exception:
             pass
-    return _grab(source)
+    return grab_covered(source)
 
 
 # ── Camera grab ─────────────────────────────────────────────────────────────

@@ -96,6 +96,7 @@ from capture import (
     cameras_probing as capture_cameras_probing,
     get_window_rect as capture_get_window_rect,
     grab as capture_grab,
+    grab_covered as capture_grab_covered,
     grab_window_thumbnail as capture_grab_window_thumbnail,
     list_cameras as capture_list_cameras,
     list_monitors as capture_list_monitors,
@@ -439,9 +440,16 @@ def _grab(source: dict[str, Any]):
 
     A successful grab is remembered as that source's last frame, which is exactly what a later
     failed grab falls back to (see _recall_frame) instead of erroring.
+
+    A source carrying ``"still": True`` is an ON-DEMAND capture (the snapshot session's opening
+    still, a retake): a window that other windows cover is then revealed for a moment without
+    activation so its live frame is captured (capture_windows.grab_covered). Chromium-based
+    browsers stop painting while occluded, so the plain grab of a covered browser playing a
+    video is the frozen last frame — a blur. The watch loop keeps the plain grab: revealing on
+    its cadence would flash a background window over the user's work every tick.
     """
     _GRAB_STATE.waiting = ""  # only the backend's window path can report a non-live frame
-    img = capture_grab(source)
+    img = capture_grab_covered(source) if source.get("still") else capture_grab(source)
     _remember_frame(source, img)
     return img
 
@@ -2668,7 +2676,7 @@ def _snap_maybe_upgrade_still() -> None:
             "height": max(1, fresh[3] - fresh[1]),
         }
     try:
-        img = _grab(src)
+        img = _grab({**src, "still": True})
     except Exception:
         return  # keep replaying what we have; Retake is still there
     if fresh:
@@ -2710,7 +2718,12 @@ def _snap_frame_payload() -> dict[str, Any]:
         # 500 ms polls get fresh frames. A camera another holder already opened (the watch)
         # keeps its own mode — its feed is not renegotiated under a running watch.
         preview = kind == "camera" and not had_camera
-        img = _grab({**source, "snap_preview": True} if preview else source)
+        shot = dict(source)
+        if preview:
+            shot["snap_preview"] = True  # camera only: the fast live-preview mode
+        if kind != "camera":
+            shot["still"] = True  # on-demand still: reveal a covered window for its live frame
+        img = _grab(shot)
     except (_SourceGone, _SourceMinimized) as exc:  # waiting states, not failures
         entry = _recall_frame(source)
         if entry is None:
@@ -2808,7 +2821,7 @@ def _snap_save(rect: Any) -> dict[str, Any]:
     stale = False
     if img is None:
         try:
-            img = _grab(source)
+            img = _grab({**source, "still": True})
         except Exception:  # a live frame that fails falls back to the source's last capture
             entry = _recall_frame(source)
             if entry is None:

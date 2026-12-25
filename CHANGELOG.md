@@ -3,6 +3,26 @@
 All notable changes to this plugin. Nothing before the first public release was published, so
 `1.0.0` covers the whole plugin as shipped.
 
+## [2.9.9] - 2026-12-25
+
+### Fixed
+- **A captured YouTube/video no longer comes back as a blur.** Chromium-based browsers (Chrome,
+  Edge, Vivaldi, Electron apps) stop drawing frames once other windows cover them completely
+  (native window occlusion), and Windows stops compositing a fully covered window too. A covered
+  browser playing a video therefore serves its frozen last frame — YouTube's blurred ambient
+  backdrop, or the page as it was — through every capture API (PrintWindow, DWM thumbnail,
+  Windows Graphics Capture all returned the identical static frame, `mean abs diff 0.0` over 3 s).
+  On an ON-DEMAND still (the snapshot session's opening still and retake, and the model's
+  `peripheral_vision_snapshot` through `capture.grab_highres`) a covered, non-minimized window is
+  now revealed for a moment **without activation**: raised to the top of the non-topmost z-order
+  with SWP_NOACTIVATE, polled until its frame repaints (measured ~0.1–0.2 s for a 4K Vivaldi on
+  YouTube and for Edge playing a local test video), captured, and restored directly beneath the
+  window that covered it. The foreground window, input focus and WS_EX_TOPMOST never change, the
+  restore runs in a `finally`, and any failure falls back to the plain grab.
+- **The watch loop deliberately keeps the plain grab.** Revealing on the watch cadence would
+  flash a background window over the user's work every tick; a covered window in the ambient
+  watch still shows its last painted frame.
+
 ## [2.9.8] - 2026-12-25
 
 ### Changed

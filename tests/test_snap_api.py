@@ -327,6 +327,27 @@ def test_a_cold_camera_snap_asks_for_the_fast_preview_mode(sandbox, monkeypatch)
     assert "snap_preview" not in seen[0], "a display grab carries no camera hint"
 
 
+def test_a_non_camera_snap_still_asks_for_the_covered_peek_grab(sandbox, monkeypatch) -> None:
+    """An on-demand still marks its grab ``still`` so a COVERED window is revealed for a live
+    frame — a covered browser stops painting, so its plain grab is a frozen blur. Cameras never
+    carry the hint (there is no window to reveal)."""
+    seen: list[dict] = []
+
+    def spy(source):
+        seen.append(source)
+        return _frame(1920, 1080)
+
+    monkeypatch.setattr(api, "_grab", spy)
+    monkeypatch.setattr(api, "_source_from_id", lambda sid: _monitor(sid))
+    asyncio.run(api.post_snap_start({"source_id": "monitor-1"}))
+    assert seen[0].get("still") is True, "a display still asks for the covered-window peek grab"
+
+    seen.clear()
+    monkeypatch.setattr(api, "_source_from_id", lambda sid: _camera(0))
+    asyncio.run(api.post_snap_start({"source_id": "camera-0"}))
+    assert "still" not in seen[0], "a camera frame has no window to reveal"
+
+
 # ── /status ──────────────────────────────────────────────────────────────────
 
 

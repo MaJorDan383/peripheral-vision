@@ -34,7 +34,7 @@ further where computer use cannot:
 ## Features
 
 - **Display capture** — grabs whole displays: a GDI screen grab on Windows, `import`/`grim` or the desktop portal on Linux
-- **Window capture** — captures a single application window's *own* pixels: PrintWindow, falling back to a DWM thumbnail (the same path that serves a minimized window's last frame), and only screen-grabbing a window that is actually on top of its own area
+- **Window capture** — captures a single application window's *own* pixels: PrintWindow, falling back to a DWM thumbnail (the same path that serves a minimized window's last frame); on an on-demand snapshot a window other windows cover is revealed for a moment without activation, because Chromium-based browsers stop painting an occluded window — a playing YouTube/video would otherwise be captured as a frozen blur, and only screen-grabbing a window that is actually on top of its own area
 - **Camera capture** — enumerates cameras and grabs frames (DirectShow on Windows, V4L2 on Linux); a camera's row states the mode a watch negotiates — the largest its driver offers — which is the size its frames come back at
 - **Vision routing** — sends frames to your `auxiliary.vision` model when Hermes has one set up
   (the same backend Hermes sends image input to, even when the main model can see), otherwise
@@ -350,7 +350,13 @@ source's own size, not the preview, capped at 1400 px on the long edge
 (`PV_MODEL_SNAP_MAX_EDGE`) unless cropped smaller with `rect` (fractions, taken before the cap so
 a small region stays at native detail). A minimized window is restored in the background
 **without activation**, captured at full size and minimized again in the same call
-(`capture.grab_highres`); background (covered) windows are captured at their own pixels. The
+(`capture.grab_highres`). A window other windows **cover** is revealed for a moment **without
+activation** (SWP_NOACTIVATE — the foreground never changes), captured as soon as it repaints,
+and put straight back beneath the window that covered it: Chromium-based browsers (Chrome, Edge,
+Vivaldi, Electron apps) stop drawing frames for an occluded window, so a covered browser playing
+a video serves its frozen last frame — YouTube's blurred ambient backdrop — through PrintWindow,
+the DWM thumbnail and WGC alike. The watch loop keeps the plain grab: revealing on its cadence
+would flash a background window over whatever you are doing every tick. The
 watched source's snapshot still carries the latest description; a directly requested other
 source says so instead. A frame reaches the model only as the result of its own snapshot call,
 and clicking **User** takes the ability back immediately. The sidebar no longer carries a
@@ -390,7 +396,9 @@ This plugin captures screen content and enumerates window titles. Key facts:
   device; virtual/quiet cameras are never opened by a guessed id (`virtual_camera`). A
   minimized window is restored in the background **without activation** for the grab and
   minimized again straight after (the app's own restore events do fire during that moment; our
-  calls do not change the foreground); a covered window prints its own pixels. No image or
+  calls do not change the foreground); a covered window is revealed for a moment **without
+  activation** for an on-demand snapshot and put straight back (the watch never does this — a
+  covered window's own pixels are frozen for Chromium browsers). No image or
   description is ever pushed ambiently: a snapshot call does not license `on_mention` text, and
   the frame travels as a native image part of the tool result (with a text summary for
   text-only models). Clicking User revokes the ability immediately; the Model button tooltip
