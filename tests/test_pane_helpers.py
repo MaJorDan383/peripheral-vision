@@ -226,6 +226,20 @@ def test_the_chip_owns_the_sidebar_toggle_on_a_host_without_dismiss_pane() -> No
     assert "!running" in caret_block and "? jsx('svg', {" in caret_block, "caret renders only on the unloaded chip"
 
 
+def test_the_chip_reflects_model_capture_control_mode() -> None:
+    """Capture control is independent of the watch; Model mode must switch the chip immediately."""
+    pane = PANE.read_text(encoding="utf-8")
+    chip = pane[pane.index("function VisionChip(") : pane.index("// The pane contribution.")]
+
+    assert "const modelCapture = Boolean(data.model_snapshots && data.model_snapshots.enabled)" in chip
+    assert "const label = modelCapture" in chip and "'Vision · Model'" in chip
+    assert "${modelCapture ? ' is-model' : ''}" in chip
+    assert "'data-pv-capture': modelCapture ? 'model' : 'user'" in chip
+    assert "capture tool handed to the model" in chip
+    assert "running || modelCapture ? icons.Eye : icons.EyeOff" in chip
+    assert "const title = modelCapture" in chip
+    assert ".hermes-pv-chip.is-model{color:var(--ui-accent)}" in pane
+
 def test_the_snapshot_tools_live_in_the_composer_beside_the_plus_button() -> None:
     """The manual snapshot pair moved out of the pane's Blink-rate row — where it only appeared
     when that pick was "manual" — into composer.leading, the lane that starts with the app's "+"

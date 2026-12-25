@@ -2120,6 +2120,7 @@ const CHIP_CSS = `
 .hermes-pv-chip{gap:4px;padding:0 4px;font-size:0.6875rem;line-height:1;color:var(--ui-text-tertiary)}
 .hermes-pv-chip:hover{color:var(--ui-text-primary)}
 .hermes-pv-chip.is-live{color:var(--ui-accent)}
+.hermes-pv-chip.is-model{color:var(--ui-accent)}
 .hermes-pv-chip.is-open{color:var(--ui-text-primary)}
 .hermes-pv-chip-icon{display:flex;align-items:center;justify-content:center;width:12px;height:12px;flex-shrink:0;overflow:hidden}
 .hermes-pv-chip-icon svg{width:12px;height:12px}
@@ -2208,6 +2209,7 @@ function VisionChip({ ctx, showPane, hidePane }) {
   })
   const data = status.data || {}
   const running = Boolean(data.running)
+  const modelCapture = Boolean(data.model_snapshots && data.model_snapshots.enabled)
   // On screen = mounted AND visible. host.paneVisibility answers "in the tree, not hidden,
   // not dismissed, zone un-minimised and this tab is active"; it can stay true for a pane
   // the chip unregistered (the layout tree keeps the pane id), so the plugin's own mounted
@@ -2218,18 +2220,24 @@ function VisionChip({ ctx, showPane, hidePane }) {
   const source = data.source_label || 'a source'
   // "waiting" and "source gone" have to be distinguishable from "off" at a glance:
   // a watch that is up but describing nothing must not look like a healthy one.
-  const label = !running
-    ? 'Vision'
+  // Capture control is separate from the watch. Reflect Model hand-over directly on the chip,
+  // including while stopped; when off, retain the familiar watch count/source states.
+  const label = modelCapture
+    ? 'Vision · Model'
+    : !running
+      ? 'Vision'
+      : data.source_missing
+        ? 'Vision · source gone'
+        : data.waiting
+          ? 'Vision · waiting'
+          : `Vision · ${data.count || 0}`
+  const detail = modelCapture
+    ? `capture tool handed to the model${running ? ` · watching ${source}` : ''}`
     : data.source_missing
-      ? 'Vision · source gone'
+      ? `the watched source is gone (${source})`
       : data.waiting
-        ? 'Vision · waiting'
-        : `Vision · ${data.count || 0}`
-  const detail = data.source_missing
-    ? `the watched source is gone (${source})`
-    : data.waiting
-      ? data.waiting
-      : `watching ${source}`
+        ? data.waiting
+        : `watching ${source}`
   // Click toggles the sidebar pane. Hiding is feature-detected: a desktop that exposes
   // host.dismissPane uses it; this one (paneVisibility / undismissPane / revealPane only)
   // hides by unmounting the plugin's own pane contribution (hidePane). Opening re-registers
@@ -2238,18 +2246,21 @@ function VisionChip({ ctx, showPane, hidePane }) {
   // fronts the tab, so one call covers every way the pane can be away.
   const canHide = typeof hidePane === 'function' || typeof host.dismissPane === 'function'
   const verb = open ? (canHide ? 'hide the pane' : 'bring the pane forward') : 'open the pane'
-  const title = running
-    ? `Peripheral Vision — ${detail}, ${data.count || 0} described, ${data.skipped || 0} unchanged. Click to ${verb}.`
-    : `Peripheral Vision is off — click to ${verb}.`
+  const title = modelCapture
+    ? `Peripheral Vision — capture tool handed to the model${running ? `, ${detail}, ${data.count || 0} described, ${data.skipped || 0} unchanged` : ''}. Click to ${verb}.`
+    : running
+      ? `Peripheral Vision — ${detail}, ${data.count || 0} described, ${data.skipped || 0} unchanged. Click to ${verb}.`
+      : `Peripheral Vision is off — click to ${verb}.`
 
   return jsx(Tip, {
     label: title,
     children: jsxs(Button, {
       variant: 'ghost',
       size: 'micro',
-      className: `hermes-pv-chip${running ? ' is-live' : ''}${open ? ' is-open' : ''}`,
+      className: `hermes-pv-chip${running ? ' is-live' : ''}${modelCapture ? ' is-model' : ''}${open ? ' is-open' : ''}`,
       'aria-label': title,
       'data-pv-state': running ? (data.source_missing || data.waiting ? 'waiting' : 'live') : 'off',
+      'data-pv-capture': modelCapture ? 'model' : 'user',
       onClick: () => {
         haptic('tap')
         if (!open) {
@@ -2268,7 +2279,7 @@ function VisionChip({ ctx, showPane, hidePane }) {
         if (typeof host.revealPane === 'function') host.revealPane(PANE_ID)
       },
       children: [
-        jsx('span', { className: 'hermes-pv-chip-icon', children: jsx(running ? icons.Eye : icons.EyeOff, {}) }),
+        jsx('span', { className: 'hermes-pv-chip-icon', children: jsx(running || modelCapture ? icons.Eye : icons.EyeOff, {}) }),
         jsx('span', { className: 'hermes-pv-chip-label', children: label }),
         // Unloaded affordance: a hollow right-pointing triangle after the label on the
         // crossed-out-eye state — the chip opens the pane, so it reads as a go arrow.

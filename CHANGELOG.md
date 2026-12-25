@@ -3,6 +3,15 @@
 All notable changes to this plugin. Nothing before the first public release was published, so
 `1.0.0` covers the whole plugin as shipped.
 
+## [2.9.7] - 2026-12-25
+
+### Changed
+- **Capture control now switches the status-bar chip to Model mode.** When `/status` reports
+  `model_snapshots.enabled`, the chip labels itself `Vision · Model`, applies the Model accent
+  state, and its tooltip says the snapshot tool is handed to the model (plus the watched source
+  when a watch is active). Returning capture control to User restores the regular watch/off
+  label. The capture permission stays visible even if the watch is stopped.
+
 ## [2.9.6] - 2026-12-25
 
 ### Changed
