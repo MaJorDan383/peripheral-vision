@@ -1192,7 +1192,11 @@ def _route(session_id: str = "") -> dict[str, Any]:
     2. the explicit ``auxiliary.vision`` pick in Hermes' config, when the session model is
        text-only or no session/config model is known at all. That is the same fallback Hermes
        applies to image input, and it is the only place vision is configured for this plugin:
-       the pane no longer pins a model of its own, so the two surfaces cannot disagree.
+       the pane no longer pins a model of its own, so the two surfaces cannot disagree;
+    3. the first vision-capable model from Hermes' own fallback list (proven -> verified ->
+       suggested across configured providers) when the session model cannot see and no
+       auxiliary.vision pick is set. This is the same list the pane shows as vision
+       candidates, used as the last-resort describe route instead of the text-only model.
     """
     sid = session_id or str(_WATCH_SESSION.get("id") or "")
     cfg = _hermes_cfg()
@@ -1211,6 +1215,32 @@ def _route(session_id: str = "") -> dict[str, Any]:
         model = aux["model"] or active_model
         source = "auxiliary"
         base_url = aux["base_url"] or _endpoint(cfg, provider, sid)[0]
+    elif active_caps is False or not active_model:
+        # No aux pick and the session model is text-only (or absent): walk Hermes' own
+        # vision fallback list — proven, then declared, then name-suggested — and use the
+        # first entry that is not the dead session route itself.
+        fallback = next(
+            (
+                c for c in _vision_candidates(cfg, {
+                    "active_provider": active_provider,
+                    "active_model": active_model,
+                    "active_source": active_source,
+                    "supports_vision": active_caps,
+                })
+                if (c.get("provider"), c.get("model")) != (active_provider, active_model)
+            ),
+            None,
+        )
+        if fallback:
+            provider = fallback["provider"]
+            model = fallback["model"]
+            source = "fallback_list"
+            base_url = _endpoint(cfg, provider, sid)[0]
+        else:
+            provider = active_provider
+            model = active_model
+            source = active_source
+            base_url = _endpoint(cfg, provider, sid)[0]
     else:
         provider = active_provider
         model = active_model

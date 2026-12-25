@@ -3,6 +3,17 @@
 All notable changes to this plugin. Nothing before the first public release was published, so
 `1.0.0` covers the whole plugin as shipped.
 
+## [2.8.8] - 2026-12-25
+
+### Changed
+- **Vision fallback list when no auxiliary vision model is selected.** A text-only session model
+  with no `auxiliary.vision` pick no longer keeps the describe route: `_route()` now walks
+  Hermes' own vision fallback list — models proven to describe frames, then models declaring
+  `supports_vision: true`, then name-suggested ones — and uses the first entry that is not the
+  dead session route (`source: fallback_list`). Only an empty list keeps the session model, so
+  the pane can still name what blocks the user. The desktop badge explains the fallback route,
+  and the dead session model is still reported.
+
 ## [2.8.7] - 2026-12-25
 
 ### Changed

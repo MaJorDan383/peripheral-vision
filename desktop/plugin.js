@@ -1727,6 +1727,8 @@ function PeripheralVisionPane({ ctx }) {
                 children:
                   visionRoute.source === 'auxiliary'
                     ? 'auxiliary vision — the session model cannot see'
+                    : visionRoute.source === 'fallback_list'
+                      ? 'vision fallback list — no auxiliary pick, session model cannot see'
                     : visionRoute.active_source === 'session'
                       ? 'this session'
                       : 'config default — no live session reported yet'

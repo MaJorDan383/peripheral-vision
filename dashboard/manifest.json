@@ -3,6 +3,6 @@
   "label": "Peripheral Vision",
   "description": "Live screen, window and camera awareness for Hermes. Read-only model snapshots go beyond computer use: webcam capture, per-monitor grabs, native-detail crops, minimized-window background capture, watched-source context, and user-chosen Any/Chosen Source scopes.",
   "icon": "Eye",
-  "version": "2.8.7",
+  "version": "2.8.8",
   "api": "plugin_api.py"
 }
