@@ -37,7 +37,8 @@ further where computer use cannot:
 - **Window capture** — captures a single application window's *own* pixels: PrintWindow, falling back to a DWM thumbnail (the same path that serves a minimized window's last frame), and only screen-grabbing a window that is actually on top of its own area
 - **Camera capture** — enumerates cameras and grabs frames (DirectShow on Windows, V4L2 on Linux); a camera's row states the mode a watch negotiates — the largest its driver offers — which is the size its frames come back at
 - **Vision routing** — sends frames to the model the live session is running, or to your
-  `auxiliary.vision` model when Hermes reports that one cannot see
+  `auxiliary.vision` model when Hermes reports that one cannot see; if no auxiliary
+  vision pick is configured, it falls back through a list of vision-capable models
 - **Pre-LLM context injection** — adds live descriptions to a turn through the `pre_llm_call` hook, gated by the inject mode (picked in the pane, or `PV_VISION_INJECT_MODE`) so a screen that has not moved does not pay for itself on every turn
 - **Desktop pane** — shows a live preview with monitor/window/camera picker and vision model candidates. Picker thumbnails load lazily as rows come near the viewport (only a handful of `/preview` captures run at once, bounded to 4), `window-<hwnd>` lookups are direct (no full enumeration) and window exe lookups are cached briefly, so a 150-window list opens quickly instead of grabbing every row at once
 - **Snapshots** — two always-visible buttons in the composer, right of its **+** button: a camera frame, or a drag-cropped screenshot of a display or window, lands in the message input ready to send; their source menus show the same live preview thumbnails as the pane's picker
