@@ -1548,10 +1548,21 @@ function PeripheralVisionPane({ ctx }) {
               children: [
                 jsx('span', {
                   className: 'hermes-pv-eye-open',
-                  children: [
-                    jsx('span', { className: 'hermes-pv-eye-ring' }),
-                    jsx('span', { className: 'hermes-pv-eye-iris' })
-                  ]
+                  children: jsx('svg', {
+                    className: 'hermes-pv-eye-open-svg',
+                    viewBox: '0 0 160 52',
+                    preserveAspectRatio: 'none',
+                    fill: 'none',
+                    stroke: 'currentColor',
+                    strokeWidth: 2,
+                    strokeLinecap: 'butt',
+                    strokeLinejoin: 'miter',
+                    children: [
+                      jsx('path', { d: 'M1 26C40 0.7 120 0.7 159 26C120 51.3 40 51.3 1 26Z' }, 'open-eye-outline'),
+                      jsx('circle', { cx: 80, cy: 26, r: 9, fill: '#888', stroke: 'none' }, 'open-iris'),
+                      jsx('circle', { cx: 80, cy: 26, r: 4.5, fill: '#000', stroke: 'none' }, 'open-pupil')
+                    ]
+                  })
                 }),
                 jsx('span', {
                   className: 'hermes-pv-eye-closed',
@@ -1563,13 +1574,13 @@ function PeripheralVisionPane({ ctx }) {
                     strokeWidth: 2,
                     strokeLinecap: 'round',
                     children: [
-                      jsx('path', { d: 'M0 20C40 35 120 35 160 20' }, 'lid-upper'),
-                      jsx('path', { d: 'M0 23C40 40 120 40 160 23' }, 'lid-lower'),
-                      jsx('path', { d: 'M32 32.4C27 35 24 38.5 22 43.4', strokeWidth: 0.9, opacity: 0.58 }, 'lash-1'),
-                      jsx('path', { d: 'M56 34.9C52.5 37.5 50 42.9 48.6 49.4', strokeWidth: 0.9, opacity: 0.58 }, 'lash-2'),
-                      jsx('path', { d: 'M80 35.7C79.3 38.2 80 44.3 81.4 51.4', strokeWidth: 0.9, opacity: 0.58 }, 'lash-3'),
-                      jsx('path', { d: 'M104 34.9C107.5 37.5 110 42.9 111.4 49.4', strokeWidth: 0.9, opacity: 0.58 }, 'lash-4'),
-                      jsx('path', { d: 'M128 32.4C133 35 136 38.5 138 43.4', strokeWidth: 0.9, opacity: 0.58 }, 'lash-5')
+                      jsx('path', { d: 'M1 26C40 0.7 120 0.7 159 26' }, 'lid-upper'),
+                      jsx('path', { d: 'M1 26C40 51.3 120 51.3 159 26' }, 'lid-lower'),
+                      jsx('path', { d: 'M31.9 39C29.3 40.4 27.7 42.3 26.6 44.8', strokeWidth: 0.9, opacity: 0.58 }, 'lash-1'),
+                      jsx('path', { d: 'M55.8 43.6C54.3 44.7 53.2 47 52.6 49.9', strokeWidth: 0.9, opacity: 0.58 }, 'lash-2'),
+                      jsx('path', { d: 'M80.2 45C79.9 46 80.2 48.5 80.8 51.4', strokeWidth: 0.9, opacity: 0.58 }, 'lash-3'),
+                      jsx('path', { d: 'M104.2 43.6C105.7 44.7 106.8 47 107.4 49.9', strokeWidth: 0.9, opacity: 0.58 }, 'lash-4'),
+                      jsx('path', { d: 'M128.1 39C130.7 40.4 132.3 42.3 133.4 44.8', strokeWidth: 0.9, opacity: 0.58 }, 'lash-5')
                     ]
                   })
                 })
@@ -1612,11 +1623,11 @@ function PeripheralVisionPane({ ctx }) {
                     strokeWidth: 1.8,
                     strokeLinecap: 'round',
                     children: [
-                      jsx('path', { d: 'M0 11C22 19.5 76 19.5 98 11' }, 'lid-upper'),
-                      jsx('path', { d: 'M0 14.5C22 24 76 24 98 14.5' }, 'lid-lower'),
-                      jsx('path', { d: 'M28 20.8C24.5 22.2 22.1 25.3 20.7 28.9', strokeWidth: 0.9, opacity: 0.58 }, 'lash-1'),
-                      jsx('path', { d: 'M49 21.9C49 24 49 27.7 49 31.8', strokeWidth: 0.9, opacity: 0.58 }, 'lash-2'),
-                      jsx('path', { d: 'M70 20.8C73.5 22.2 75.9 25.3 77.3 28.9', strokeWidth: 0.9, opacity: 0.58 }, 'lash-3')
+                      jsx('path', { d: 'M1 16C24 3.3 74 3.3 97 16' }, 'lid-upper'),
+                      jsx('path', { d: 'M1 16C24 28.7 74 28.7 97 16' }, 'lid-lower'),
+                      jsx('path', { d: 'M28.1 24.1C26 25 24.5 26.9 23.6 29.1', strokeWidth: 0.9, opacity: 0.58 }, 'lash-1'),
+                      jsx('path', { d: 'M49.1 25.5C49.1 26.8 49.1 29 49.1 31.4', strokeWidth: 0.9, opacity: 0.58 }, 'lash-2'),
+                      jsx('path', { d: 'M69.9 24.1C72 25 73.5 26.9 74.4 29.1', strokeWidth: 0.9, opacity: 0.58 }, 'lash-3')
                     ]
                   })
                 }),
@@ -2035,17 +2046,12 @@ const CHIP_CSS = `
 .hermes-pv-eye-btn.is-live{background:linear-gradient(180deg,color-mix(in srgb,var(--ui-accent) 32%,transparent),color-mix(in srgb,var(--ui-accent) 11%,transparent))!important;box-shadow:inset 0 1px 0 color-mix(in srgb,var(--ui-text-primary) 11%,transparent),inset 0 0 0 1px color-mix(in srgb,var(--ui-accent) 50%,transparent),0 0 18px -4px color-mix(in srgb,var(--ui-accent) 70%,transparent)}
 .hermes-pv-eye-art{position:absolute;inset:0;pointer-events:none;overflow:hidden;border-radius:inherit}
 .hermes-pv-eye-open,.hermes-pv-eye-closed{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;pointer-events:none;transition:opacity .22s ease,transform .22s ease}
-.hermes-pv-eye-open{opacity:0;transform:scale(.9)}
+.hermes-pv-eye-open{opacity:0;transform:scale(.9);color:color-mix(in srgb,var(--ui-accent) 64%,transparent)}
 .hermes-pv-eye-closed{opacity:1;color:color-mix(in srgb,var(--ui-accent) 64%,transparent);transform:scale(1)}
 .hermes-pv-eye-closed svg{display:block;width:100%;height:100%}
 .hermes-pv-eye-btn:hover:not(:disabled) .hermes-pv-eye-open,.hermes-pv-eye-btn.is-live .hermes-pv-eye-open{opacity:1;transform:scale(1)}
 .hermes-pv-eye-btn:hover:not(:disabled) .hermes-pv-eye-closed,.hermes-pv-eye-btn.is-live .hermes-pv-eye-closed{opacity:0;transform:scale(.94)}
-.hermes-pv-eye-ring{position:absolute;left:50%;top:50%;width:3rem;height:3rem;border-radius:50%;border:1.5px solid color-mix(in srgb,var(--ui-accent) 36%,transparent);background:transparent;transform:translate(-50%,-50%);transition:border-color .18s ease}
-.hermes-pv-eye-iris{position:absolute;left:50%;top:50%;width:1.125rem;height:1.125rem;border-radius:50%;background:color-mix(in srgb,var(--ui-accent) 24%,transparent);box-shadow:0 0 0 1px color-mix(in srgb,var(--ui-accent) 18%,transparent);transform:translate(-50%,-50%);transition:background .18s ease,box-shadow .18s ease}
-.hermes-pv-eye-btn:hover:not(:disabled) .hermes-pv-eye-ring{border-color:color-mix(in srgb,var(--ui-accent) 62%,transparent)}
-.hermes-pv-eye-btn:hover:not(:disabled) .hermes-pv-eye-iris{background:color-mix(in srgb,var(--ui-accent) 40%,transparent)}
-.hermes-pv-eye-btn.is-live .hermes-pv-eye-ring{border-color:color-mix(in srgb,var(--ui-accent) 62%,transparent)}
-.hermes-pv-eye-btn.is-live .hermes-pv-eye-iris{background:color-mix(in srgb,var(--ui-accent) 46%,transparent);box-shadow:0 0 8px 0 color-mix(in srgb,var(--ui-accent) 50%,transparent)}
+.hermes-pv-eye-open-svg{display:block;width:100%;height:100%}
 .hermes-pv-eye-btn-label{position:relative;z-index:1;display:inline-block}
 .hermes-pv-eye-busy{position:relative;z-index:1;display:inline-flex;align-items:center;justify-content:center}
 .hermes-pv-subrow{display:flex;justify-content:center}

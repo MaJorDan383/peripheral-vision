@@ -434,19 +434,26 @@ def test_the_source_button_is_a_centered_eye_shaped_oval() -> None:
     assert "className: 'hermes-pv-eye-art'," in button_block
     assert "className: 'hermes-pv-eye-open'," in button_block
     assert "className: 'hermes-pv-eye-closed'," in button_block
-    assert "jsx('span', { className: 'hermes-pv-eye-ring' })" in button_block
-    assert "jsx('span', { className: 'hermes-pv-eye-iris' })" in button_block
+    # Open eye is a pointed almond matching the closed-eye lid geometry (viewBox 160 x 52),
+    # with a grey iris around a black pupil.
+    assert "jsx('svg', {" in button_block and "className: 'hermes-pv-eye-open-svg'," in button_block
     assert "viewBox: '0 0 160 52'," in button_block
     assert "preserveAspectRatio: 'none'," in button_block
-    # Oval is ~3.1:1 (160 x 51 px) with edge-to-edge lids and 5 swept-fan lashes retuned for
-    # the taller aspect (viewBox 160 x 52); every lash tip reaches the inside edge of the
-    # oval (the 0.9-wide lashes get clipped at the border like the 2-wide lids do).
-    # Same strokeWidth 0.9 / opacity 0.58.
-    assert "jsx('path', { d: 'M0 20C40 35 120 35 160 20' }, 'lid-upper')" in button_block
-    assert "jsx('path', { d: 'M0 23C40 40 120 40 160 23' }, 'lid-lower')" in button_block
-    assert "jsx('path', { d: 'M32 32.4C27 35 24 38.5 22 43.4', strokeWidth: 0.9, opacity: 0.58 }, 'lash-1')" in button_block
-    assert "jsx('path', { d: 'M80 35.7C79.3 38.2 80 44.3 81.4 51.4', strokeWidth: 0.9, opacity: 0.58 }, 'lash-3')" in button_block
-    assert "jsx('path', { d: 'M128 32.4C133 35 136 38.5 138 43.4', strokeWidth: 0.9, opacity: 0.58 }, 'lash-5')" in button_block
+    assert "jsx('path', { d: 'M1 26C40 0.7 120 0.7 159 26C120 51.3 40 51.3 1 26Z' }, 'open-eye-outline')" in button_block
+    assert "jsx('circle', { cx: 80, cy: 26, r: 9, fill: '#888', stroke: 'none' }, 'open-iris')" in button_block
+    assert "jsx('circle', { cx: 80, cy: 26, r: 4.5, fill: '#000', stroke: 'none' }, 'open-pupil')" in button_block
+    assert "hermes-pv-eye-ring" not in pane and "hermes-pv-eye-iris" not in pane
+    assert "viewBox: '0 0 160 52'," in button_block
+    assert "preserveAspectRatio: 'none'," in button_block
+    # Oval is ~3.1:1 (160 x 51 px) with almond lids meeting in points exactly on the
+    # inside-edge ellipse at (1,26)/(159,26) (inner ellipse c(80,26) a=79 b=24.984), and
+    # 5 swept-fan lashes re-rooted on the lower lid; every lash tip reaches the inside
+    # edge of the oval and is clipped by the border. Same strokeWidth 0.9 / opacity 0.58.
+    assert "jsx('path', { d: 'M1 26C40 0.7 120 0.7 159 26' }, 'lid-upper')" in button_block
+    assert "jsx('path', { d: 'M1 26C40 51.3 120 51.3 159 26' }, 'lid-lower')" in button_block
+    assert "jsx('path', { d: 'M31.9 39C29.3 40.4 27.7 42.3 26.6 44.8', strokeWidth: 0.9, opacity: 0.58 }, 'lash-1')" in button_block
+    assert "jsx('path', { d: 'M80.2 45C79.9 46 80.2 48.5 80.8 51.4', strokeWidth: 0.9, opacity: 0.58 }, 'lash-3')" in button_block
+    assert "jsx('path', { d: 'M128.1 39C130.7 40.4 132.3 42.3 133.4 44.8', strokeWidth: 0.9, opacity: 0.58 }, 'lash-5')" in button_block
     assert "'lash-6'" not in button_block and "'lash-7'" not in button_block
     assert "viewBox: '0 0 180 38'" not in button_block
     assert "hermes-pv-eye-btn-row" not in pane
@@ -455,24 +462,19 @@ def test_the_source_button_is_a_centered_eye_shaped_oval() -> None:
     assert "children: running ? 'Change source' : 'Choose source'" in button_block
     assert "Choose source…" not in pane and "Change source…" not in pane
     assert "children: 'Stop'" in pane
-    # Drawn eye: the art overlay spans the whole oval behind the label. Closed-eye is visible
-    # by default (2 sealed lids + 7 lashes across the full oval width); the open ring+iris
-    # (2rem / 0.8125rem, centered like before) crossfades in on hover and when live.
+    # Drawn eye: the art overlay spans the whole oval behind the label. Closed-eye (almond
+    # lids + 5 lashes) is visible by default; the open almond (accent lids + black pupil,
+    # 3rem x 2rem, centered like before) crossfades in on hover and when live.
     assert ".hermes-pv-eye-art{position:absolute;inset:0;pointer-events:none;overflow:hidden;border-radius:inherit}" in pane
     assert ".hermes-pv-eye-open,.hermes-pv-eye-closed{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;pointer-events:none;transition:opacity .22s ease,transform .22s ease}" in pane
-    assert ".hermes-pv-eye-open{opacity:0;transform:scale(.9)}" in pane
+    assert ".hermes-pv-eye-open{opacity:0;transform:scale(.9);color:color-mix(in srgb,var(--ui-accent) 64%,transparent)}" in pane
     assert ".hermes-pv-eye-closed{opacity:1;color:color-mix(in srgb,var(--ui-accent) 64%,transparent);transform:scale(1)}" in pane
     assert ".hermes-pv-eye-closed svg{display:block;width:100%;height:100%}" in pane
     assert ".hermes-pv-eye-btn:hover:not(:disabled) .hermes-pv-eye-open,.hermes-pv-eye-btn.is-live .hermes-pv-eye-open{opacity:1;transform:scale(1)}" in pane
     assert ".hermes-pv-eye-btn:hover:not(:disabled) .hermes-pv-eye-closed,.hermes-pv-eye-btn.is-live .hermes-pv-eye-closed{opacity:0;transform:scale(.94)}" in pane
-    ring_line = next(line for line in pane.splitlines() if line.startswith(".hermes-pv-eye-ring{"))
-    assert "left:50%;top:50%" in ring_line and "border-radius:50%" in ring_line
-    assert "width:3rem;height:3rem" in ring_line and "border:1.5px solid color-mix(in srgb,var(--ui-accent) 36%,transparent)" in ring_line
-    iris_line = next(line for line in pane.splitlines() if line.startswith(".hermes-pv-eye-iris{"))
-    assert "left:50%;top:50%" in iris_line and "border-radius:50%" in iris_line
-    assert "width:1.125rem;height:1.125rem" in iris_line
-    assert "background:color-mix(in srgb,var(--ui-accent) 24%,transparent)" in iris_line
-    assert "transform:translate(-50%,-50%)" in ring_line and "transform:translate(-50%,-50%)" in iris_line
+    iris_line = next(line for line in pane.splitlines() if line.startswith(".hermes-pv-eye-open-svg{"))
+    assert "width:100%;height:100%" in iris_line
+    assert "hermes-pv-eye-ring{" not in pane and "hermes-pv-eye-iris{" not in pane
     assert ".hermes-pv-eye-btn-label{position:relative;z-index:1;display:inline-block}" in pane
     assert ".hermes-pv-eye-btn .codicon" not in pane, "no icon styling left on the button"
 
@@ -488,14 +490,15 @@ def test_stop_is_a_real_button_and_stopping_closes_preview_and_history() -> None
     assert "className: 'hermes-pv-stop-art'," in pane
     assert "viewBox: '0 0 98 32'," in pane
     assert "preserveAspectRatio: 'none'," in pane
-    # Edge-to-edge lids (x=0..98) and 3 curved swept-fan lashes (strokeWidth 0.9, opacity .58);
-    # lash tips reach the inside edge of the oval and are clipped by it, like the lids.
-    assert "jsx('path', { d: 'M0 11C22 19.5 76 19.5 98 11' }, 'lid-upper')" in pane
-    assert "jsx('path', { d: 'M0 14.5C22 24 76 24 98 14.5' }, 'lid-lower')" in pane
+    # Almond lids meeting in points exactly on the inside-edge ellipse at (1,16)/(97,16)
+    # (inner ellipse c(49,16) a=47.8 b=15.03) and 3 lashes re-rooted on the lower lid; lash
+    # tips reach the inside edge of the oval and are clipped by it, like the lids.
+    assert "jsx('path', { d: 'M1 16C24 3.3 74 3.3 97 16' }, 'lid-upper')" in pane
+    assert "jsx('path', { d: 'M1 16C24 28.7 74 28.7 97 16' }, 'lid-lower')" in pane
     stop_block = pane[pane.index("viewBox: '0 0 98 32'"):pane.index("children: 'Stop'")]
-    assert "jsx('path', { d: 'M28 20.8C24.5 22.2 22.1 25.3 20.7 28.9', strokeWidth: 0.9, opacity: 0.58 }, 'lash-1')" in stop_block
-    assert "jsx('path', { d: 'M49 21.9C49 24 49 27.7 49 31.8', strokeWidth: 0.9, opacity: 0.58 }, 'lash-2')" in stop_block
-    assert "jsx('path', { d: 'M70 20.8C73.5 22.2 75.9 25.3 77.3 28.9', strokeWidth: 0.9, opacity: 0.58 }, 'lash-3')" in stop_block
+    assert "jsx('path', { d: 'M28.1 24.1C26 25 24.5 26.9 23.6 29.1', strokeWidth: 0.9, opacity: 0.58 }, 'lash-1')" in stop_block
+    assert "jsx('path', { d: 'M49.1 25.5C49.1 26.8 49.1 29 49.1 31.4', strokeWidth: 0.9, opacity: 0.58 }, 'lash-2')" in stop_block
+    assert "jsx('path', { d: 'M69.9 24.1C72 25 73.5 26.9 74.4 29.1', strokeWidth: 0.9, opacity: 0.58 }, 'lash-3')" in stop_block
     assert "'lash-4'" not in stop_block and "'lash-5'" not in stop_block
     assert "jsx('span', { className: 'hermes-pv-stop-label', children: 'Stop' })" in pane
     assert "hermes-pv-stop-glyph" not in pane
