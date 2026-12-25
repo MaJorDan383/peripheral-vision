@@ -3,6 +3,44 @@
 All notable changes to this plugin. Nothing before the first public release was published, so
 `1.0.0` covers the whole plugin as shipped.
 
+## [2.9.10] - 2026-12-25
+
+### Added
+- **A watched window playing video stays in the background instead of minimized.** A MINIMIZED
+  window renders nothing — the watch only ever gets its frozen DWM thumbnail, so a video playing
+  in a minimized window read as a still or a blur for as long as the watch ran. The loop now knows
+  when its watched window is showing moving picture and keeps it out of the minimized state:
+
+  - **Live frames that move mark the window as video** (percent similarity of two consecutive
+    live frames below 90; independent of the user's describe threshold, and a frozen DWM
+    thumbnail never counts as motion). Status reports it (`"video": true`).
+  - **A minimized watched window is probed once per watch**: restored into the background for a
+    moment without activation (SW_SHOWNOACTIVATE, placed directly behind the foreground window),
+    then compared across up to three frame pairs over ~2.3 s (a just-restored window needs a
+    beat before its first live frames composite, and a video's still opening must not read as a
+    static page) — moving frames mean video and the window STAYS restored in the background; a
+    still page (a document, an inbox) is minimized again right away, before the next tick.
+    A restore that stays fully covered by the foreground window measures as still — correct:
+    Chromium stops painting a fully covered window (the 2.9.9 finding), so without a partly
+    visible region there are no live frames to see.
+  - **It is minimized again only when the watch leaves video**: switching to a non-video source,
+    or stopping the watch (SW_SHOWMINNOACTIVE — never an activation, the foreground window never
+    changes). Switching directly to another window whose video was already seen leaves the old
+    one restored, since its video is still going. If the user minimizes the video window
+    themselves, the next tick restores it into the background again — the policy keeps video
+    windows out of the minimized state, the user's own minimize included.
+
+  Every step is no-activate: the foreground window, focus and z-order above the video window
+  never change. New helpers `capture_windows.window_to_background` / `window_to_minimized`
+  (Windows backend only; other platforms return False), facades `capture.keep_window_in_background`
+  / `capture.minimize_window_in_background`, engine hooks `_probe_minimized_source` /
+  `_keep_video_in_background` / `_note_video`, and the log events `video_window_detected`,
+  `video_window_kept_background`, `video_window_minimized_again`, `minimized_window_not_video`.
+  16 new tests in `tests/test_video_window_policy.py` (470 passed, 1 skipped). Verified end to
+  end on a real Edge window playing a test video: minimized → probe restore → video detected →
+  kept restored; a user minimize → restored again on the next tick; watch stop → minimized
+  again — the foreground window (the user's own YouTube) stayed foreground throughout.
+
 ## [2.9.9] - 2026-12-25
 
 ### Fixed

@@ -1997,6 +1997,73 @@ def grab_highres(source: dict[str, Any]):
     return grab_covered(source)
 
 
+# ── Keeping a watched video window in the background ────────────────────────
+# A MINIMIZED window renders nothing: the watch only ever gets its frozen DWM thumbnail, so
+# video playing in it reads as a still or a blur. A window that is merely BEHIND other windows
+# is not minimized — and while any part of it is on screen it keeps painting live frames
+# (measured: Edge/Vivaldi playing a test video renders live while visible and freezes only
+# once completely covered). So a watched window that plays VIDEO is restored with
+# SW_SHOWNOACTIVATE and put directly behind the foreground window: in the background, never
+# activated, never in front. It STAYS restored — the watch re-minimizes it only when the source
+# changes to a non-video one (or stops). Every call here is no-activate: the foreground window
+# and input focus never change.
+
+def window_to_background(hwnd: int) -> bool:
+    """Restore a MINIMIZED window into the background without activation.
+
+    Returns True when the window was minimized and is now restored; it is placed directly
+    behind the current foreground window in the z-order (SetWindowPos on the foreground hwnd
+    puts it right behind it) and stays there — unlike ``_grab_window_restored`` it is NOT
+    re-minimized, because the caller wants it to keep painting between ticks.
+    """
+    try:
+        user32 = ctypes.windll.user32
+        if not hwnd or not user32.IsWindow(ctypes.c_void_p(hwnd)):
+            return False
+        if not user32.IsIconic(ctypes.c_void_p(hwnd)):
+            return False
+        user32.ShowWindow(ctypes.c_void_p(hwnd), _SW_SHOWNOACTIVATE)
+        _restored_window_ready(hwnd)
+        try:
+            try:
+                user32.GetForegroundWindow.restype = ctypes.c_void_p
+            except Exception:
+                pass  # a test double's bound method has no settable restype; the call still works
+            fg = user32.GetForegroundWindow()
+            if fg and int(fg) != int(hwnd):
+                user32.SetWindowPos(
+                    ctypes.c_void_p(hwnd),
+                    ctypes.c_void_p(int(fg)),
+                    0,
+                    0,
+                    0,
+                    0,
+                    _SWP_NOSIZE | _SWP_NOMOVE | _SWP_NOACTIVATE | _SWP_NOOWNERZORDER,
+                )
+        except Exception:
+            pass
+        return not bool(user32.IsIconic(ctypes.c_void_p(hwnd)))
+    except Exception:
+        return False
+
+
+def window_to_minimized(hwnd: int) -> bool:
+    """Minimize a restored window again WITHOUT activation (SW_SHOWMINNOACTIVE).
+
+    Returns True when the window is minimized now (it was restored and is iconic again).
+    """
+    try:
+        user32 = ctypes.windll.user32
+        if not hwnd or not user32.IsWindow(ctypes.c_void_p(hwnd)):
+            return False
+        if user32.IsIconic(ctypes.c_void_p(hwnd)):
+            return False
+        user32.ShowWindow(ctypes.c_void_p(hwnd), _SW_SHOWMINNOACTIVE)
+        return bool(user32.IsIconic(ctypes.c_void_p(hwnd)))
+    except Exception:
+        return False
+
+
 # ── Camera grab ─────────────────────────────────────────────────────────────
 
 def _camera_open_failure(index: int, detail: str = "") -> str:
@@ -2277,6 +2344,18 @@ class WindowsCapture:
         """Whether full-resolution snaps are supported."""
         return True
 
+    def keep_window_in_background(self, source: dict) -> bool:
+        """Restore a minimized window source into the background, without activation."""
+        if source.get("kind") != "window":
+            return False
+        return window_to_background(int(source.get("hwnd") or 0))
+
+    def minimize_window_in_background(self, source: dict) -> bool:
+        """Minimize a restored window source again, without activation."""
+        if source.get("kind") != "window":
+            return False
+        return window_to_minimized(int(source.get("hwnd") or 0))
+
     def cleanup(self) -> None:
         """Release any held resources."""
         release_camera()
@@ -2286,6 +2365,14 @@ class WindowsCapture:
 
 def grab(source: dict):
     return WindowsCapture().grab(source)
+
+
+def keep_window_in_background(source: dict) -> bool:
+    return WindowsCapture().keep_window_in_background(source)
+
+
+def minimize_window_in_background(source: dict) -> bool:
+    return WindowsCapture().minimize_window_in_background(source)
 
 
 def grab_window_thumbnail(hwnd: int):

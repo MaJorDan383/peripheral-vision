@@ -98,10 +98,12 @@ from capture import (
     grab as capture_grab,
     grab_covered as capture_grab_covered,
     grab_window_thumbnail as capture_grab_window_thumbnail,
+    keep_window_in_background as capture_keep_window_in_background,
     list_cameras as capture_list_cameras,
     list_monitors as capture_list_monitors,
     list_sources as capture_list_sources,
     list_windows as capture_list_windows,
+    minimize_window_in_background as capture_minimize_window_in_background,
     preview_linger_supported as capture_preview_linger_supported,
     probe_cameras_now as capture_probe_cameras_now,
     release_camera as capture_release_camera,
@@ -124,6 +126,10 @@ LOG_PATH = STATE_DIR / "log.jsonl"
 STOP_REQUEST_PATH = STATE_DIR / "stop_request"
 DEFAULT_INTERVAL_MS = 5000
 DEFAULT_THRESHOLD = 85.0  # percent similarity above which a frame is "unchanged"
+# Percent similarity BELOW which two consecutive LIVE frames of a watched window count as
+# moving picture (video). Independent of the user's describe threshold: a user who sets 0
+# describes every tick, and a blinking cursor is not a video.
+_MOTION_SIMILARITY = 90.0
 # How stale the frame behind /preview may get while nothing moves. Unchanged ticks no longer pay the
 # intake resize + PNG encode, so the preview copy is refreshed on this cadence instead of every tick;
 # it matches the pane's own 6s preview poll.
@@ -1999,6 +2005,43 @@ def _append_log(entry: dict[str, Any]) -> None:
         LOG_PATH.write_text("\n".join(lines[-LOG_KEEP:]) + "\n", encoding="utf-8")
 
 
+# ── Video windows kept out of the minimized state ───────────────────────────
+# A MINIMIZED window serves only its frozen DWM thumbnail, so a video playing in it reads as
+# a still/blur however long the watch runs. A window restored into the BACKGROUND (never
+# activated, never in front) keeps painting live frames while any part of it is on screen.
+# So a watched window that shows moving picture is restored into the background and LEFT
+# restored; it is minimized again only when the watch leaves video — switching to a
+# non-video source, or stopping. Every call is no-activate: foreground/focus never change.
+_VIDEO_WINDOWS: dict[int, float] = {}  # window hwnd -> when its live frames last moved
+_KEPT_BACKGROUND: set[int] = set()  # windows restored to the background to keep video alive
+
+
+def _release_kept_background(next_source: Optional[dict[str, Any]] = None) -> None:
+    """Minimize again the windows restored into the background to keep a video playing.
+
+    Called when the watch stops or starts on another source. A switch to another window whose
+    video was seen before leaves the restored window alone; a switch to a non-video source (or
+    a stop) minimizes it again with SW_SHOWMINNOACTIVE — never an activation.
+    """
+    if not _KEPT_BACKGROUND:
+        return
+    next_hwnd = 0
+    if next_source and next_source.get("kind") == "window":
+        next_hwnd = int(next_source.get("hwnd") or 0)
+    next_video = bool(next_hwnd and next_hwnd in _VIDEO_WINDOWS)
+    for hwnd in list(_KEPT_BACKGROUND):
+        if hwnd == next_hwnd or next_video:
+            continue
+        try:
+            ok = bool(capture_minimize_window_in_background({"kind": "window", "hwnd": hwnd}))
+        except Exception:
+            ok = False
+        _KEPT_BACKGROUND.discard(hwnd)
+        _append_log(
+            {"ts": time.time(), "event": "video_window_minimized_again", "hwnd": hwnd, "ok": ok}
+        )
+
+
 # ── Engine ────────────────────────────────────────────────────────────────
 class _Engine:
     def __init__(self) -> None:
@@ -2027,6 +2070,8 @@ class _Engine:
         self.last_png: Optional[bytes] = None
         self.frame_seq = 0  # bumps whenever last_png is replaced: the /preview cache identity
         self._last_thumb: Optional[bytes] = None  # 64x64 fingerprint of the previous frame
+        self.video = False  # the watched window is showing moving picture (video)
+        self._video_probed = False  # a minimized source is probed once per watch for video
         self._published_at = 0.0  # when last_png was last refreshed
         self.heartbeat_at: Optional[float] = None  # refreshed every tick: see _publish
 
@@ -2048,6 +2093,8 @@ class _Engine:
             "source_missing": bool(self.source_missing),
             "waiting": self.waiting or None,
             "grab_method": self.grab_method or None,
+            "video": bool(self.video),
+            "kept_background": sorted(_KEPT_BACKGROUND),
             "interval_ms": self.interval_ms,
             "threshold": self.threshold,
             "count": self.count,
@@ -2095,7 +2142,8 @@ class _Engine:
         # module's single _CAM_HANDLE; end it first (an open overlay reports the
         # session expired on its next frame). Backends without the feature: no-op.
         _snap_reset()
-        self.stop()
+        self._stop_impl(release_kept=False)
+        _release_kept_background(source)
         # A start is the user's newest intent, so it outranks a stop request left over from an
         # earlier unload. on_unload writes that file, and nothing clears it while no loop is
         # running to consume it — so an unload followed by a start (the plugin was reloaded, or
@@ -2142,6 +2190,8 @@ class _Engine:
             self.last_png = None
             self.frame_seq = 0
             self._last_thumb = None
+            self.video = False
+            self._video_probed = False
             self._published_at = 0.0
             self.needs_vision = False
             self.vision_error = ""
@@ -2163,7 +2213,7 @@ class _Engine:
         with self._lifecycle:
             return self._stop_impl()
 
-    def _stop_impl(self) -> dict[str, Any]:
+    def _stop_impl(self, release_kept: bool = True) -> dict[str, Any]:
         with self._lock:
             self._gen += 1  # invalidate any in-flight loop, even if the join below times out
             self._stop.set()
@@ -2176,6 +2226,8 @@ class _Engine:
         self._thread = None
         self.started_at = None
         release_camera()  # in case the loop re-opened it between the release and the join
+        if release_kept:
+            _release_kept_background(None)
         _write_json(STATUS_PATH, {**self.status(), "v": 1})
         return self.status()
 
@@ -2205,6 +2257,133 @@ class _Engine:
         source = getattr(self._rt, "source", None)
         return source if isinstance(source, dict) else (self.monitor or {})
 
+    # -- video windows ----------------------------------------------------
+    def _note_video(self, source: dict[str, Any], similarity: Optional[float]) -> None:
+        """Live frames that move between ticks mean video: remember this window as video."""
+        hwnd = int(source.get("hwnd") or 0)
+        if not hwnd or source.get("kind") != "window" or similarity is None:
+            return
+        if similarity >= _MOTION_SIMILARITY:
+            return
+        first = not self.video
+        self.video = True
+        _VIDEO_WINDOWS[hwnd] = time.time()
+        if first:
+            _append_log(
+                {
+                    "ts": time.time(),
+                    "event": "video_window_detected",
+                    "hwnd": hwnd,
+                    "source": source.get("label"),
+                    "similarity": round(float(similarity), 1),
+                }
+            )
+
+    def _probe_minimized_source(self, source: dict[str, Any]) -> None:
+        """First tick: is a MINIMIZED watched window playing video?
+
+        A minimized window serves only its frozen last frame, so the loop cannot tell a playing
+        video from a static page. Restore it into the background for a moment (no activation)
+        and compare two live frames ~0.5 s apart: moving frames = video, and it then STAYS
+        restored in the background for as long as it is the watched source; a still page is
+        minimized again right away.
+        """
+        if self._video_probed or self.video:
+            return
+        hwnd = int(source.get("hwnd") or 0)
+        if not hwnd or source.get("kind") != "window":
+            return
+        self._video_probed = True
+        restored = False
+        try:
+            if not capture_window_iconic(hwnd):
+                return
+            restored = bool(capture_keep_window_in_background(source))
+            if not restored:
+                return
+            # A just-restored window needs a beat before its first live frames composite; grab
+            # one settle frame, then compare across a longer window (a video's low-motion
+            # stretches and the restore animation both read as "still" too early).
+            time.sleep(0.6)
+            settle = _grab(source)
+            best = 100.0
+            for _ in range(3):
+                time.sleep(0.55)
+                current = _grab(source)
+                best = min(
+                    best,
+                    _similarity_bytes(
+                        _thumb_bytes(_fast_small(settle)), _thumb_bytes(_fast_small(current))
+                    ),
+                )
+                settle = current
+                if best < _MOTION_SIMILARITY:
+                    break
+            similarity = best
+            if similarity < _MOTION_SIMILARITY:
+                self.video = True
+                _VIDEO_WINDOWS[hwnd] = time.time()
+                _KEPT_BACKGROUND.add(hwnd)
+                _append_log(
+                    {
+                        "ts": time.time(),
+                        "event": "video_window_detected",
+                        "hwnd": hwnd,
+                        "source": source.get("label"),
+                        "similarity": round(float(similarity), 1),
+                        "minimized_at_start": True,
+                    }
+                )
+                return
+            capture_minimize_window_in_background(source)
+            restored = False
+            _append_log(
+                {
+                    "ts": time.time(),
+                    "event": "minimized_window_not_video",
+                    "hwnd": hwnd,
+                    "similarity": round(float(similarity), 1),
+                }
+            )
+        except Exception:
+            if restored:
+                try:
+                    capture_minimize_window_in_background(source)
+                except Exception:
+                    pass
+
+    def _keep_video_in_background(self, source: dict[str, Any]) -> None:
+        """A watched VIDEO window got minimized: restore it into the BACKGROUND, and leave it.
+
+        Restored without activation and placed directly behind the foreground window, so it
+        keeps painting live frames while it is at least partly on screen. It is minimized again
+        only when the watch leaves it for a non-video source or stops (_release_kept_background).
+        """
+        hwnd = int(source.get("hwnd") or 0)
+        if not self.video or not hwnd or source.get("kind") != "window":
+            return
+        if not capture_window_iconic(hwnd):
+            _KEPT_BACKGROUND.add(hwnd)  # already restored; keep the bookkeeping current
+            return
+        try:
+            restored = bool(capture_keep_window_in_background(source))
+        except Exception:
+            restored = False
+        if not restored:
+            return
+        again = hwnd in _KEPT_BACKGROUND
+        _KEPT_BACKGROUND.add(hwnd)
+        _VIDEO_WINDOWS[hwnd] = time.time()
+        _append_log(
+            {
+                "ts": time.time(),
+                "event": "video_window_kept_background",
+                "hwnd": hwnd,
+                "source": source.get("label"),
+                "again": again,  # True: the user minimized it and the policy restored it again
+            }
+        )
+
     # -- loop -------------------------------------------------------------
     def _run(self) -> None:
         stop_event = self._run_stop()
@@ -2226,6 +2405,8 @@ class _Engine:
             started = time.time()
             try:
                 try:
+                    self._probe_minimized_source(source)
+                    self._keep_video_in_background(source)
                     img = _grab(source)
                 except _SourceMinimized as exc:  # waiting on you, not failing: keep the watch alive
                     if stale():
@@ -2259,9 +2440,12 @@ class _Engine:
                     break
                 previous_thumb = self._last_thumb
                 self._last_thumb = thumb
-                unchanged = previous_thumb is not None and (
-                    _similarity_bytes(previous_thumb, thumb) >= self.threshold
+                similarity = (
+                    _similarity_bytes(previous_thumb, thumb) if previous_thumb is not None else None
                 )
+                unchanged = similarity is not None and similarity >= self.threshold
+                if _grab_method() != "thumbnail":  # a frozen DWM frame says nothing about motion
+                    self._note_video(source, similarity)
                 stale_preview = (
                     self.last_png is None
                     or (time.time() - self._published_at) >= PREVIEW_MAX_AGE_S

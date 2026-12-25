@@ -143,6 +143,32 @@ def grab_covered(source: dict):
     return be.grab(source)
 
 
+def keep_window_in_background(source: dict) -> bool:
+    """Restore a MINIMIZED window source into the background without activation.
+
+    Windows: SW_SHOWNOACTIVATE restore, placed directly behind the foreground window, left
+    restored (see capture_windows.keep_window_in_background). False when the window was not
+    minimized, is gone, or the backend has no such control (other platforms).
+    """
+    be = _backend()
+    fn = getattr(be, "keep_window_in_background", None)
+    if fn is not None:
+        return bool(fn(source))
+    return False
+
+
+def minimize_window_in_background(source: dict) -> bool:
+    """Minimize a restored window source again WITHOUT activation (SW_SHOWMINNOACTIVE).
+
+    Windows: capture_windows.minimize_window_in_background. False elsewhere / on failure.
+    """
+    be = _backend()
+    fn = getattr(be, "minimize_window_in_background", None)
+    if fn is not None:
+        return bool(fn(source))
+    return False
+
+
 def grab_window_thumbnail(hwnd: int):
     """PIL image from a DWM thumbnail (minimized window last frame)."""
     be = _backend()
