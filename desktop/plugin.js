@@ -1560,6 +1560,15 @@ function PeripheralVisionPane({ ctx }) {
                     children: [
                       jsx('path', { d: 'M1 26C40 0.7 120 0.7 159 26C120 51.3 40 51.3 1 26Z' }, 'open-eye-outline'),
                       jsx('circle', { cx: 80, cy: 26, r: 17.975, fill: '#a8a8a8', stroke: 'none' }, 'open-iris'),
+                      jsx('circle', { cx: 80, cy: 26, r: 17.3, fill: 'none', stroke: '#8f8f8f', strokeWidth: 1 }, 'open-iris-rim'),
+                      jsx('path', {
+                        d: 'M88.9 26L96.6 26M88.22 29.41L95.34 32.35M86.29 32.29L91.74 37.74M83.41 34.22L86.35 41.34M80 34.9L80 42.6M76.59 34.22L73.65 41.34M73.71 32.29L68.26 37.74M71.78 29.41L64.66 32.35M71.1 26L63.4 26M71.78 22.59L64.66 19.65M73.71 19.71L68.26 14.26M76.59 17.78L73.65 10.66M80 17.1L80 9.4M83.41 17.78L86.35 10.66M86.29 19.71L91.74 14.26M88.22 22.59L95.34 19.65',
+                        fill: 'none',
+                        stroke: '#8f8f8f',
+                        strokeWidth: 0.6,
+                        strokeLinecap: 'round',
+                        opacity: 0.55
+                      }, 'open-iris-fibers'),
                       jsx('circle', { cx: 80, cy: 26, r: 8, fill: '#000', stroke: 'none' }, 'open-pupil')
                     ]
                   })

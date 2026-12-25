@@ -3,6 +3,14 @@
 All notable changes to this plugin. Nothing before the first public release was published, so
 `1.0.0` covers the whole plugin as shipped.
 
+## [2.8.9] - 2026-12-25
+
+### Changed
+- **Subtle iris texture.** The open eye's iris gains faint radial fibers (16 spokes from the
+  pupil edge to just inside the rim, #8f8f8f at 55% opacity, 0.6-wide round caps) and a soft
+  limbal ring (r 17.3, 1 wide) so the disc reads as an iris rather than a flat fill. Both sit
+  under the solid black pupil and inside the lid-touching rim; geometry unchanged.
+
 ## [2.8.8] - 2026-12-25
 
 ### Changed

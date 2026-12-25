@@ -446,6 +446,11 @@ def test_the_source_button_is_a_centered_eye_shaped_oval() -> None:
     assert "preserveAspectRatio: 'none'," in button_block
     assert "jsx('path', { d: 'M1 26C40 0.7 120 0.7 159 26C120 51.3 40 51.3 1 26Z' }, 'open-eye-outline')" in button_block
     assert "jsx('circle', { cx: 80, cy: 26, r: 17.975, fill: '#a8a8a8', stroke: 'none' }, 'open-iris')" in button_block
+    assert "jsx('circle', { cx: 80, cy: 26, r: 17.3, fill: 'none', stroke: '#8f8f8f', strokeWidth: 1 }, 'open-iris-rim')" in button_block
+    assert "'open-iris-fibers'" in button_block, "subtle radial fiber texture present"
+    assert "strokeWidth: 0.6" in button_block and "opacity: 0.55" in button_block
+    # Fibers and rim sit under the pupil (drawn before it) so the pupil stays solid black.
+    assert button_block.index("'open-iris-fibers'") < button_block.index("'open-pupil'")
     assert "jsx('circle', { cx: 80, cy: 26, r: 8, fill: '#000', stroke: 'none' }, 'open-pupil')" in button_block
     assert "hermes-pv-eye-ring" not in pane and "hermes-pv-eye-iris" not in pane
     assert "viewBox: '0 0 160 52'," in button_block
