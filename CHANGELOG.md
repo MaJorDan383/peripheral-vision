@@ -3,6 +3,14 @@
 All notable changes to this plugin. Nothing before the first public release was published, so
 `1.0.0` covers the whole plugin as shipped.
 
+## [2.9.6] - 2026-12-25
+
+### Changed
+- **Session-store reads are cached for 2s.** The store-backed session-model read opens
+  SQLite (measured ~90ms cold) and runs on the pane/chip status poll (2.5s) and every
+  describe tick. The cache mirrors `_hermes_cfg`'s pattern: a `/model` switch still lands
+  within one poll, and an explicit no-session answer is never cached.
+
 ## [2.9.5] - 2026-12-25
 
 ### Fixed

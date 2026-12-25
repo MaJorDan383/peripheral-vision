@@ -799,6 +799,9 @@ def _live_session_record(session_id: str) -> Optional[dict[str, Any]]:
     return None
 
 
+_STORED_ROUTE_CACHE: dict[str, tuple[float, tuple[str, str]]] = {}
+
+
 def _stored_session_route(session_id: str) -> tuple[str, str]:
     """(provider, model) from the profile session store — the cross-process truth.
 
@@ -813,6 +816,14 @@ def _stored_session_route(session_id: str) -> tuple[str, str]:
     """
     if not session_id:
         return ("", "")
+    # The store read opens SQLite (tens of ms) and this runs per status poll (2.5s) and per
+    # describe tick: cache briefly, the same pattern _hermes_cfg uses. A /model switch still
+    # lands within one poll, and an explicit no-session answer is not cached (callers pass
+    # different ids).
+    now = time.time()
+    hit = _STORED_ROUTE_CACHE.get(session_id)
+    if hit and now - hit[0] < 2.0:
+        return hit[1]
     try:
         from persistence.conversation.sessions import SessionId
         from persistence_assembly import open_persistence_reader, profile_scope
@@ -835,6 +846,8 @@ def _stored_session_route(session_id: str) -> tuple[str, str]:
     if isinstance(route, dict):
         provider = str(route.get("provider") or "").strip()
     provider = provider or str(record.billing_provider or "").strip()
+    if provider and model:
+        _STORED_ROUTE_CACHE[session_id] = (now, (provider, model))
     return (provider, model)
 
 

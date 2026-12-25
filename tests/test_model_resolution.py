@@ -75,6 +75,7 @@ def _store_with(monkeypatch, records, owned=None, scope_dir=Path("C:/probe/home"
     monkeypatch.setitem(sys.modules, "persistence.conversation.sessions", types.ModuleType("persistence.conversation.sessions"))
     sessions_mod = sys.modules["persistence.conversation.sessions"]
     sessions_mod.SessionId = str
+    monkeypatch.setattr(cv, "_STORED_ROUTE_CACHE", {})
     yield sessions
 
 
@@ -120,7 +121,41 @@ def test_a_store_failure_reads_empty_not_raises(monkeypatch):
             yield  # pragma: no cover
 
     monkeypatch.setitem(sys.modules, "persistence_assembly", boom)
+    monkeypatch.setattr(cv, "_STORED_ROUTE_CACHE", {})
     assert cv._stored_session_route("local-abc") == ("", "")
+
+
+def test_repeated_reads_within_the_ttl_hit_the_store_once(monkeypatch):
+    """The store read opens SQLite (tens of ms); a 2s TTL keeps the poll path cheap."""
+    calls = {"n": 0}
+    rec = _Record(model="auto/best-coding", model_config={"_context_route": {"provider": "om-combos"}})
+
+    def counting_store(monkeypatch):
+        import contextlib
+
+        sessions = _FakeSessions({"local-abc": rec})
+
+        class fake_assembly:
+            @staticmethod
+            def profile_scope():
+                return SimpleNamespace(profile_dir=Path("C:/probe/home"), name="default")
+
+            @staticmethod
+            @contextlib.contextmanager
+            def open_persistence_reader(profile_dir):
+                calls["n"] += 1
+                yield _FakeReader(sessions)
+
+        monkeypatch.setitem(sys.modules, "persistence_assembly", fake_assembly)
+        monkeypatch.setitem(sys.modules, "persistence.conversation.sessions", types.ModuleType("persistence.conversation.sessions"))
+        sys.modules["persistence.conversation.sessions"].SessionId = str
+
+    counting_store(monkeypatch)
+    monkeypatch.setattr(cv, "_STORED_ROUTE_CACHE", {})
+    a = cv._stored_session_route("local-abc")
+    b = cv._stored_session_route("local-abc")
+    assert (a, b) == (("om-combos", "auto/best-coding"),) * 2
+    assert calls["n"] == 1, "the second read inside the TTL must be served from the cache"
 
 
 def test_the_live_lookup_falls_through_to_the_store(monkeypatch):
