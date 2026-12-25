@@ -3,6 +3,16 @@
 All notable changes to this plugin. Nothing before the first public release was published, so
 `1.0.0` covers the whole plugin as shipped.
 
+## [2.9.3] - 2026-12-25
+
+### Changed
+- **Full-span, density-matched lash fans.** Both closed-eye fringes now span the bottom lid
+  from point to point: the corner anchors are the almond points themselves ((1,26)/(159,26)
+  on Choose-source, (1,16)/(97,16) on Stop), clipped at the oval border like the 2.7.5 lids.
+  The Choose-source fan grows from 10 to 33 lashes so its density matches the Stop eye's 20
+  across its 1.666x longer lid arc. The open (hover/live) eye gains a matching 33-lash fringe
+  on the UPPER lid, mirroring the closed fringe about the almond's horizontal axis.
+
 ## [2.9.2] - 2026-12-25
 
 ### Changed

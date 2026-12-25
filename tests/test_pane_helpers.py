@@ -441,11 +441,15 @@ def test_the_source_button_is_a_centered_eye_shaped_oval() -> None:
     # Open eye is a pointed almond matching the closed-eye lid geometry (viewBox 160 x 52),
     # with a bright silver iris (full-height, touching the lid inner edges at
     # top/bottom center: lid min-dist 18.975 minus half the 2-unit stroke = 17.975)
-    # around a black pupil.
+    # around a black pupil, plus a matching 33-lash fringe on the UPPER lid ('open-lash-*')
+    # that mirrors the closed eye's bottom fringe and shows on hover/live.
     assert "jsx('svg', {" in button_block and "className: 'hermes-pv-eye-open-svg'," in button_block
     assert "viewBox: '0 0 160 52'," in button_block
     assert "preserveAspectRatio: 'none'," in button_block
     assert "jsx('path', { d: 'M1 26C40 0.7 120 0.7 159 26C120 51.3 40 51.3 1 26Z' }, 'open-eye-outline')" in button_block
+    assert "jsx('path', { d: 'M80 7.03C79.75 6 80 3.55 80.5 0.64', strokeWidth: 0.9, opacity: 0.58, strokeLinecap: 'round' }, 'open-lash-17')" in button_block
+    assert "'open-lash-1'" in button_block and "'open-lash-33'" in button_block
+    assert "'open-lash-34'" not in button_block, "exactly thirty-three top lashes"
     assert "jsx('circle', { cx: 80, cy: 26, r: 17.975, fill: '#a8a8a8', stroke: 'none' }, 'open-iris')" in button_block
     assert "jsx('circle', { cx: 80, cy: 26, r: 17.3, fill: 'none', stroke: '#8f8f8f', strokeWidth: 1 }, 'open-iris-rim')" in button_block
     assert "'open-iris-fibers'" in button_block, "subtle radial fiber texture present"
@@ -458,14 +462,15 @@ def test_the_source_button_is_a_centered_eye_shaped_oval() -> None:
     assert "preserveAspectRatio: 'none'," in button_block
     # Oval is ~3.1:1 (160 x 51 px) with almond lids meeting in points exactly on the
     # inside-edge ellipse at (1,26)/(159,26) (inner ellipse c(80,26) a=79 b=24.984), and
-    # 10 swept-fan lashes re-rooted on the lower lid; every lash tip reaches the inside
+    # 33 swept-fan lashes spanning the bottom lid from point to point (corner anchors are the
+    # almond points themselves); every lash tip reaches the inside
     # edge of the oval and is clipped by the border. Same strokeWidth 0.9 / opacity 0.58.
     assert "jsx('path', { d: 'M1 26C40 0.7 120 0.7 159 26' }, 'lid-upper')" in button_block
     assert "jsx('path', { d: 'M1 26C40 51.3 120 51.3 159 26' }, 'lid-lower')" in button_block
-    assert "jsx('path', { d: 'M31.82 39.02C29.22 40.42 27.62 42.32 26.52 44.82', strokeWidth: 0.9, opacity: 0.58 }, 'lash-1')" in button_block
-    assert "jsx('path', { d: 'M74.45 44.9C73.94 45.92 74 48.38 74.39 51.28', strokeWidth: 0.9, opacity: 0.58 }, 'lash-5')" in button_block
-    assert "jsx('path', { d: 'M128.18 39.02C130.78 40.42 132.38 42.32 133.48 44.82', strokeWidth: 0.9, opacity: 0.58 }, 'lash-10')" in button_block
-    assert "'lash-11'" not in button_block, "exactly ten lashes on the closed eye"
+    assert "jsx('path', { d: 'M1 26C1 26 1 26 1 26', strokeWidth: 0.9, opacity: 0.58 }, 'lash-1')" in button_block, "fan starts at the left point"
+    assert "jsx('path', { d: 'M80 44.97C79.75 46 80 48.45 80.5 51.36', strokeWidth: 0.9, opacity: 0.58 }, 'lash-17')" in button_block
+    assert "jsx('path', { d: 'M159 26C159 26 159 26 159 26', strokeWidth: 0.9, opacity: 0.58 }, 'lash-33')" in button_block, "fan ends at the right point"
+    assert "'lash-34'" not in button_block, "exactly thirty-three lashes on the closed eye"
     assert "viewBox: '0 0 180 38'" not in button_block
     assert "hermes-pv-eye-btn-row" not in pane
     assert "className: 'hermes-pv-eye-btn-label'," in button_block
@@ -474,7 +479,7 @@ def test_the_source_button_is_a_centered_eye_shaped_oval() -> None:
     assert "Choose source…" not in pane and "Change source…" not in pane
     assert "children: 'Stop'" in pane
     # Drawn eye: the art overlay spans the whole oval behind the label. Closed-eye (almond
-    # lids + 10 lashes) is visible by default; the open almond (accent lids + black pupil,
+    # lids + 33 lashes) is visible by default; the open almond (accent lids, iris, pupil and the
     # 3rem x 2rem, centered like before) crossfades in on hover and when live.
     assert ".hermes-pv-eye-art{position:absolute;inset:0;pointer-events:none;overflow:hidden;border-radius:inherit}" in pane
     assert ".hermes-pv-eye-open,.hermes-pv-eye-closed{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;pointer-events:none;transition:opacity .22s ease,transform .22s ease}" in pane
@@ -502,15 +507,16 @@ def test_stop_is_a_real_button_and_stopping_closes_preview_and_history() -> None
     assert "viewBox: '0 0 98 32'," in pane
     assert "preserveAspectRatio: 'none'," in pane
     # Almond lids meeting in points exactly on the inside-edge ellipse at (1,16)/(97,16)
-    # (inner ellipse c(49,16) a=47.8 b=15.03) and 20 lashes re-rooted on the lower lid; lash
+    # (inner ellipse c(49,16) a=47.8 b=15.03) and 20 lashes spanning the bottom lid from point
     # tips reach the inside edge of the oval and are clipped by it, like the lids.
     assert "jsx('path', { d: 'M1 16C24 3.3 74 3.3 97 16' }, 'lid-upper')" in pane
     assert "jsx('path', { d: 'M1 16C24 28.7 74 28.7 97 16' }, 'lid-lower')" in pane
     stop_block = pane[pane.index("viewBox: '0 0 98 32'"):pane.index("children: 'Stop'")]
-    assert "jsx('path', { d: 'M28.05 24.08C25.95 24.98 24.45 26.88 23.55 29.08', strokeWidth: 0.9, opacity: 0.58 }, 'lash-1')" in stop_block
-    assert "jsx('path', { d: 'M47.88 25.52C47.8 26.81 47.75 28.98 47.73 31.4', strokeWidth: 0.9, opacity: 0.58 }, 'lash-10')" in stop_block
-    assert "jsx('path', { d: 'M69.95 24.08C72.05 24.98 73.55 26.88 74.45 29.08', strokeWidth: 0.9, opacity: 0.58 }, 'lash-20')" in stop_block
-    assert "jsx('path', { d: 'M38.93 25.2C38.25 26.4 37.77 28.32 37.58 30.91', strokeWidth: 0.9, opacity: 0.58 }, 'lash-6')" in stop_block
+    assert "jsx('path', { d: 'M1 16C1 16 1 16 1 16', strokeWidth: 0.9, opacity: 0.58 }, 'lash-1')" in stop_block, "fan starts at the left point"
+    assert "jsx('path', { d: 'M46.12 25.5C45.86 26.75 45.69 28.9 45.59 31.3', strokeWidth: 0.9, opacity: 0.58 }, 'lash-10')" in stop_block
+    assert "jsx('path', { d: 'M51.88 25.5C52.14 26.75 52.31 28.9 52.41 31.3', strokeWidth: 0.9, opacity: 0.58 }, 'lash-11')" in stop_block
+    assert "jsx('path', { d: 'M97 16C97 16 97 16 97 16', strokeWidth: 0.9, opacity: 0.58 }, 'lash-20')" in stop_block, "fan ends at the right point"
+    assert "'open-lash-'" not in pane[pane.index("viewBox: '0 0 98 32'"):], "stop eye has no top fringe"
     assert "'lash-21'" not in stop_block, "exactly twenty lashes on the stop eye"
     assert "jsx('span', { className: 'hermes-pv-stop-label', children: 'Stop' })" in pane
     assert "hermes-pv-stop-glyph" not in pane
