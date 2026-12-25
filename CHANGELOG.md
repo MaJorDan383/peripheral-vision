@@ -3,6 +3,17 @@
 All notable changes to this plugin. Nothing before the first public release was published, so
 `1.0.0` covers the whole plugin as shipped.
 
+## [2.9.4] - 2026-12-25
+
+### Changed
+- **Capture control pill spacing.** Measured the live composer lane (renderer geometry probe:
+  buttons at 2px box gaps, ~10px icon insets each side, so icon-to-icon whitespace is 22px
+  while screen-icon-to-pill-border was 12px). The capsule now carries margin-inline-start
+  10px so its border sits 22px from the screen icon — visually matching the gap between the
+  two manual capture buttons.
+- **Unloaded chip affordance.** The status-bar chip's crossed-out-eye (not running) state now
+  shows a hollow right-pointing triangle after the label, echoing the pane-opening click.
+
 ## [2.9.3] - 2026-12-25
 
 ### Changed

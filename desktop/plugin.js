@@ -2124,6 +2124,7 @@ const CHIP_CSS = `
 .hermes-pv-chip-icon{display:flex;align-items:center;justify-content:center;width:12px;height:12px;flex-shrink:0;overflow:hidden}
 .hermes-pv-chip-icon svg{width:12px;height:12px}
 .hermes-pv-chip-label{white-space:nowrap;font-variant-numeric:tabular-nums}
+.hermes-pv-chip-caret{width:8px;height:10px;flex-shrink:0}
 .hermes-pv-head{display:flex;align-items:center;justify-content:center;gap:8px;min-width:0}
 .hermes-pv-choose-row{display:flex;justify-content:center}
 .hermes-pv-eye-btn{position:relative;display:inline-flex;align-items:center;justify-content:center;gap:7px;min-width:10rem;height:3.2rem;margin:0 auto;padding:0 1.25rem;border:0!important;background:none!important;color:var(--ui-text-primary)!important;font-family:inherit;font-size:0.8125rem!important;font-weight:600!important;line-height:1!important;letter-spacing:.015em!important;white-space:nowrap;cursor:pointer;box-shadow:none;transition:transform .16s ease,box-shadow .18s ease;appearance:none;-webkit-appearance:none}
@@ -2169,7 +2170,7 @@ const CHIP_CSS = `
 .hermes-pv-tab-title{display:inline-flex;align-items:baseline;gap:.28em;font-weight:600;letter-spacing:.012em;white-space:nowrap}
 .hermes-pv-tab-accent{font-weight:700;color:var(--ui-accent)}
 .hermes-pv-snap-tools{display:inline-flex;align-items:center;gap:inherit}
-.hermes-pv-capture-switch{display:inline-flex;align-items:center;gap:0;height:1.575rem;padding:1.8px;border-radius:999px;border:1px solid var(--ui-stroke-secondary);white-space:nowrap}
+.hermes-pv-capture-switch{display:inline-flex;align-items:center;gap:0;height:1.575rem;padding:1.8px;margin-inline-start:10px;border-radius:999px;border:1px solid var(--ui-stroke-secondary);white-space:nowrap}
 .hermes-pv-capture-label{display:inline-flex;flex-direction:column;align-items:center;justify-content:center;align-self:stretch;padding:0 7.2px 0 9.9px;font-size:0.5rem;font-weight:600;line-height:1.05;letter-spacing:.09em;text-transform:uppercase;color:var(--ui-text-tertiary)}
 .hermes-pv-capture-label>span{display:block}
 .hermes-pv-capture-opt{display:inline-flex;align-items:center;justify-content:center;gap:3.6px;height:100%!important;margin:0!important;padding:0 8.1px!important;border:0!important;border-radius:0!important;background:transparent!important;appearance:none;font-family:inherit;font-size:0.625rem!important;font-weight:600;line-height:1!important;letter-spacing:.01em;white-space:nowrap;color:var(--ui-text-tertiary)!important;cursor:pointer;transition:color .16s ease,background-color .16s ease,box-shadow .16s ease}
@@ -2268,7 +2269,17 @@ function VisionChip({ ctx, showPane, hidePane }) {
       },
       children: [
         jsx('span', { className: 'hermes-pv-chip-icon', children: jsx(running ? icons.Eye : icons.EyeOff, {}) }),
-        jsx('span', { className: 'hermes-pv-chip-label', children: label })
+        jsx('span', { className: 'hermes-pv-chip-label', children: label }),
+        // Unloaded affordance: a hollow right-pointing triangle after the label on the
+        // crossed-out-eye state — the chip opens the pane, so it reads as a go arrow.
+        !running
+          ? jsx('svg', {
+              className: 'hermes-pv-chip-caret',
+              viewBox: '0 0 8 10',
+              'aria-hidden': true,
+              children: jsx('path', { d: 'M1 1L7 5L1 9Z', fill: 'none', stroke: 'currentColor', strokeWidth: 1.2, strokeLinejoin: 'round' })
+            })
+          : null
       ]
     })
   })

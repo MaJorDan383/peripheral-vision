@@ -217,6 +217,14 @@ def test_the_chip_owns_the_sidebar_toggle_on_a_host_without_dismiss_pane() -> No
     assert "const off = ctx.register(paneContribution(ctx))" in pane
     assert "render: () => jsx(VisionChip, { ctx, showPane, hidePane })" in pane
 
+    # Unloaded affordance: a hollow right-pointing triangle after the label, only on the
+    # crossed-out-eye (not running) state — the chip opens the pane, so it reads as a go arrow.
+    assert ".hermes-pv-chip-caret{width:8px;height:10px;flex-shrink:0}" in pane
+    assert "className: 'hermes-pv-chip-caret'," in pane
+    assert "d: 'M1 1L7 5L1 9Z', fill: 'none', stroke: 'currentColor', strokeWidth: 1.2" in pane
+    caret_block = pane[pane.index("Unloaded affordance") : pane.index("hermes-pv-chip-label', children: label })") + 600]
+    assert "!running" in caret_block and "? jsx('svg', {" in caret_block, "caret renders only on the unloaded chip"
+
 
 def test_the_snapshot_tools_live_in_the_composer_beside_the_plus_button() -> None:
     """The manual snapshot pair moved out of the pane's Blink-rate row — where it only appeared
@@ -329,7 +337,8 @@ def test_the_snapshot_tools_carry_capture_control() -> None:
     assert ".hermes-pv-capture-opt .hermes-pv-model-glyph{display:block;flex:0 0 auto;width:0.75rem;height:0.75rem;color:currentColor}" in pane
     assert "name: modelSnapshotsOn ? 'unlock' : 'lock'" not in pane, "padlock glyphs are gone"
     # Capsule outline + important overrides (the lane's button rules outrank plain rules).
-    assert ".hermes-pv-capture-switch{display:inline-flex;align-items:center;gap:0;height:1.575rem;padding:1.8px;border-radius:999px;border:1px solid var(--ui-stroke-secondary)" in pane
+    assert ".hermes-pv-capture-switch{display:inline-flex;align-items:center;gap:0;height:1.575rem;padding:1.8px;margin-inline-start:10px;border-radius:999px;border:1px solid var(--ui-stroke-secondary)" in pane
+    assert "margin-inline-start:10px" in pane, "pill offset matches the buttons' icon-to-icon spacing"
     assert "height:100%!important;margin:0!important;padding:0 8.1px!important;border:0!important;border-radius:0!important;background:transparent!important;" in pane
     assert "color:var(--ui-text-tertiary)!important" in pane
     assert ".hermes-pv-capture-opt.is-user{border-radius:999px 0 0 999px!important}" in pane
