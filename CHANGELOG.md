@@ -3,6 +3,16 @@
 All notable changes to this plugin. Nothing before the first public release was published, so
 `1.0.0` covers the whole plugin as shipped.
 
+## [2.8.7] - 2026-12-25
+
+### Changed
+- **Buttons show only the drawn eye.** Removed the CSS oval chrome (border, radius, gradient fill, drop
+  shadows) from both the Choose-source and Stop buttons; the pointed almond SVG is now the entire eye,
+  so no leftover oval pokes out past the corner points.
+- **Pupil spans the eye vertically.** The open eye's iris/pupil disc now reaches the inner edges of the
+  upper and lower lids at top and bottom center (radius 17.975 = lid min-distance 18.975 minus half the
+  2-unit lid stroke), staying inside the almond everywhere else.
+
 ## [2.8.6] - 2026-12-25
 
 ### Fixed

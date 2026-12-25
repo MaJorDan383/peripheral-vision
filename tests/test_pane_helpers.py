@@ -415,11 +415,14 @@ def test_the_source_button_is_a_centered_eye_shaped_oval() -> None:
     assert ".hermes-pv-head{display:flex;align-items:center;justify-content:center;gap:8px;min-width:0}" in pane
     assert ".hermes-pv-choose-row{display:flex;justify-content:center}" in pane
     assert ".hermes-pv-subrow{display:flex;justify-content:center}" in pane
-    # Eye shape: an ellipse outline (50% border-radius) on a wide, short button.
+    # Eye shape: the almond SVG is the whole eye; the button box itself has no oval
+    # chrome (no border/radius/gradient) that would draw an oval outside the points.
     eye_rule = next(
         (line for line in pane.splitlines() if line.startswith(".hermes-pv-eye-btn{")), ""
     )
-    assert "border-radius:50%!important" in eye_rule
+    assert "border-radius" not in eye_rule and "border:1px" not in eye_rule
+    assert "border:0!important" in eye_rule and "background:none!important" in eye_rule
+    assert "box-shadow:none" in eye_rule
     assert "min-width:10rem" in eye_rule and "height:3.2rem" in eye_rule
     assert "padding:0 1.25rem" in eye_rule
     assert "gap:7px" in eye_rule
@@ -435,13 +438,14 @@ def test_the_source_button_is_a_centered_eye_shaped_oval() -> None:
     assert "className: 'hermes-pv-eye-open'," in button_block
     assert "className: 'hermes-pv-eye-closed'," in button_block
     # Open eye is a pointed almond matching the closed-eye lid geometry (viewBox 160 x 52),
-    # with a grey iris around a black pupil.
+    # with the iris/pupil a full-height black disc touching the lid inner edges at
+    # top/bottom center (lid min-dist 18.975 minus half the 2-unit stroke = 17.975).
     assert "jsx('svg', {" in button_block and "className: 'hermes-pv-eye-open-svg'," in button_block
     assert "viewBox: '0 0 160 52'," in button_block
     assert "preserveAspectRatio: 'none'," in button_block
     assert "jsx('path', { d: 'M1 26C40 0.7 120 0.7 159 26C120 51.3 40 51.3 1 26Z' }, 'open-eye-outline')" in button_block
-    assert "jsx('circle', { cx: 80, cy: 26, r: 9, fill: '#888', stroke: 'none' }, 'open-iris')" in button_block
-    assert "jsx('circle', { cx: 80, cy: 26, r: 4.5, fill: '#000', stroke: 'none' }, 'open-pupil')" in button_block
+    assert "jsx('circle', { cx: 80, cy: 26, r: 17.975, fill: '#888', stroke: 'none' }, 'open-iris')" in button_block
+    assert "jsx('circle', { cx: 80, cy: 26, r: 17.975, fill: '#000', stroke: 'none' }, 'open-pupil')" in button_block
     assert "hermes-pv-eye-ring" not in pane and "hermes-pv-eye-iris" not in pane
     assert "viewBox: '0 0 160 52'," in button_block
     assert "preserveAspectRatio: 'none'," in button_block
@@ -506,10 +510,9 @@ def test_stop_is_a_real_button_and_stopping_closes_preview_and_history() -> None
         line for line in pane.splitlines() if line.startswith(".hermes-pv-stop-btn{")
     )
     assert "min-width:6.1rem" in stop_rule and "height:2.05rem" in stop_rule
-    assert "border:1px solid color-mix(in srgb,var(--ui-accent) 44%,transparent)" in stop_rule
-    assert "border-radius:50%!important" in stop_rule
-    assert "background:linear-gradient(180deg,color-mix(in srgb,var(--ui-accent) 22%,transparent),color-mix(in srgb,var(--ui-accent) 7%,transparent))!important" in stop_rule
-    assert "box-shadow:inset 0 1px 0 color-mix(in srgb,var(--ui-text-primary) 9%,transparent),inset 0 0 0 1px color-mix(in srgb,var(--ui-accent) 22%,transparent),0 4px 14px -7px color-mix(in srgb,var(--ui-accent) 62%,transparent)" in stop_rule
+    assert "border-radius" not in stop_rule and "border:1px" not in stop_rule
+    assert "border:0!important" in stop_rule and "background:none!important" in stop_rule
+    assert "box-shadow:none" in stop_rule
     assert ".hermes-pv-stop-btn:hover:not(:disabled){" in pane
     assert ".hermes-pv-stop-btn:focus-visible{" in pane
     assert ".hermes-pv-stop-art{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;pointer-events:none;overflow:hidden;border-radius:inherit;color:color-mix(in srgb,var(--ui-accent) 64%,transparent)}" in pane
