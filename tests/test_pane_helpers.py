@@ -445,7 +445,7 @@ def test_the_source_button_is_a_centered_eye_shaped_oval() -> None:
     assert "viewBox: '0 0 160 52'," in button_block
     assert "preserveAspectRatio: 'none'," in button_block
     assert "jsx('path', { d: 'M1 26C40 0.7 120 0.7 159 26C120 51.3 40 51.3 1 26Z' }, 'open-eye-outline')" in button_block
-    assert "jsx('circle', { cx: 80, cy: 26, r: 17.975, fill: '#c0c0c0', stroke: 'none' }, 'open-iris')" in button_block
+    assert "jsx('circle', { cx: 80, cy: 26, r: 17.975, fill: '#a8a8a8', stroke: 'none' }, 'open-iris')" in button_block
     assert "jsx('circle', { cx: 80, cy: 26, r: 8, fill: '#000', stroke: 'none' }, 'open-pupil')" in button_block
     assert "hermes-pv-eye-ring" not in pane and "hermes-pv-eye-iris" not in pane
     assert "viewBox: '0 0 160 52'," in button_block
@@ -496,15 +496,16 @@ def test_stop_is_a_real_button_and_stopping_closes_preview_and_history() -> None
     assert "viewBox: '0 0 98 32'," in pane
     assert "preserveAspectRatio: 'none'," in pane
     # Almond lids meeting in points exactly on the inside-edge ellipse at (1,16)/(97,16)
-    # (inner ellipse c(49,16) a=47.8 b=15.03) and 3 lashes re-rooted on the lower lid; lash
+    # (inner ellipse c(49,16) a=47.8 b=15.03) and 5 lashes re-rooted on the lower lid; lash
     # tips reach the inside edge of the oval and are clipped by it, like the lids.
     assert "jsx('path', { d: 'M1 16C24 3.3 74 3.3 97 16' }, 'lid-upper')" in pane
     assert "jsx('path', { d: 'M1 16C24 28.7 74 28.7 97 16' }, 'lid-lower')" in pane
     stop_block = pane[pane.index("viewBox: '0 0 98 32'"):pane.index("children: 'Stop'")]
     assert "jsx('path', { d: 'M28.1 24.1C26 25 24.5 26.9 23.6 29.1', strokeWidth: 0.9, opacity: 0.58 }, 'lash-1')" in stop_block
-    assert "jsx('path', { d: 'M49.1 25.5C49.1 26.8 49.1 29 49.1 31.4', strokeWidth: 0.9, opacity: 0.58 }, 'lash-2')" in stop_block
-    assert "jsx('path', { d: 'M69.9 24.1C72 25 73.5 26.9 74.4 29.1', strokeWidth: 0.9, opacity: 0.58 }, 'lash-3')" in stop_block
-    assert "'lash-4'" not in stop_block and "'lash-5'" not in stop_block
+    assert "jsx('path', { d: 'M49.1 25.5C49.1 26.8 49.1 29 49.1 31.4', strokeWidth: 0.9, opacity: 0.58 }, 'lash-3')" in stop_block
+    assert "jsx('path', { d: 'M69.9 24.1C72 25 73.5 26.9 74.4 29.1', strokeWidth: 0.9, opacity: 0.58 }, 'lash-5')" in stop_block
+    assert "jsx('path', { d: 'M38.6 25.2C37.9 26.4 37.4 28.3 37.2 30.9', strokeWidth: 0.9, opacity: 0.58 }, 'lash-2')" in stop_block
+    assert "jsx('path', { d: 'M59.4 25.2C60.1 26.4 60.6 28.3 60.8 30.9', strokeWidth: 0.9, opacity: 0.58 }, 'lash-4')" in stop_block
     assert "jsx('span', { className: 'hermes-pv-stop-label', children: 'Stop' })" in pane
     assert "hermes-pv-stop-glyph" not in pane
     stop_rule = next(

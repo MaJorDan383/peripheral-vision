@@ -1559,7 +1559,7 @@ function PeripheralVisionPane({ ctx }) {
                     strokeLinejoin: 'miter',
                     children: [
                       jsx('path', { d: 'M1 26C40 0.7 120 0.7 159 26C120 51.3 40 51.3 1 26Z' }, 'open-eye-outline'),
-                      jsx('circle', { cx: 80, cy: 26, r: 17.975, fill: '#c0c0c0', stroke: 'none' }, 'open-iris'),
+                      jsx('circle', { cx: 80, cy: 26, r: 17.975, fill: '#a8a8a8', stroke: 'none' }, 'open-iris'),
                       jsx('circle', { cx: 80, cy: 26, r: 8, fill: '#000', stroke: 'none' }, 'open-pupil')
                     ]
                   })
@@ -1626,8 +1626,10 @@ function PeripheralVisionPane({ ctx }) {
                       jsx('path', { d: 'M1 16C24 3.3 74 3.3 97 16' }, 'lid-upper'),
                       jsx('path', { d: 'M1 16C24 28.7 74 28.7 97 16' }, 'lid-lower'),
                       jsx('path', { d: 'M28.1 24.1C26 25 24.5 26.9 23.6 29.1', strokeWidth: 0.9, opacity: 0.58 }, 'lash-1'),
-                      jsx('path', { d: 'M49.1 25.5C49.1 26.8 49.1 29 49.1 31.4', strokeWidth: 0.9, opacity: 0.58 }, 'lash-2'),
-                      jsx('path', { d: 'M69.9 24.1C72 25 73.5 26.9 74.4 29.1', strokeWidth: 0.9, opacity: 0.58 }, 'lash-3')
+                      jsx('path', { d: 'M38.6 25.2C37.9 26.4 37.4 28.3 37.2 30.9', strokeWidth: 0.9, opacity: 0.58 }, 'lash-2'),
+                      jsx('path', { d: 'M49.1 25.5C49.1 26.8 49.1 29 49.1 31.4', strokeWidth: 0.9, opacity: 0.58 }, 'lash-3'),
+                      jsx('path', { d: 'M59.4 25.2C60.1 26.4 60.6 28.3 60.8 30.9', strokeWidth: 0.9, opacity: 0.58 }, 'lash-4'),
+                      jsx('path', { d: 'M69.9 24.1C72 25 73.5 26.9 74.4 29.1', strokeWidth: 0.9, opacity: 0.58 }, 'lash-5')
                     ]
                   })
                 }),
