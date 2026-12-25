@@ -585,7 +585,7 @@ def test_the_model_info_block_is_organized_into_separate_lines() -> None:
     assert " (auxiliary vision — the session model cannot see)" not in info_block
     assert " (this session)" not in info_block
     assert " (config default — no live session reported yet)" not in info_block
-    assert "'auxiliary vision — the session model cannot see'" in info_block
+    assert "'auxiliary vision — Hermes routes image work here'" in info_block
     assert "'this session'" in info_block
     assert "'config default — no live session reported yet'" in info_block
     # Own stylesheet classes for the info block (flex column groups, indented values/notes).

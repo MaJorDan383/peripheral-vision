@@ -156,46 +156,6 @@ def test_a_parked_pick_is_not_retried_on_every_frame(monkeypatch: pytest.MonkeyP
     assert attempts == [AUX_PICK[0], SESSION[0], SESSION[0]]
 
 
-def test_an_unknown_session_model_falls_through_to_the_aux_pick(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """An unknown verdict is tried first, and its refusal costs one call, not the feature."""
-    monkeypatch.setattr(
-        cv,
-        "_route",
-        lambda session_id="": {
-            "provider": SESSION[0],
-            "model": SESSION[1],
-            "source": "session",
-            "base_url": "http://commandcode/v1",
-            "active_provider": SESSION[0],
-            "active_model": SESSION[1],
-            "active_source": "session",
-            "active_supports_vision": None,  # unknown: the catalog never heard of it
-            "session_id": "sess-1",
-            "supports_vision": None,
-        },
-    )
-    monkeypatch.setattr(
-        cv,
-        "_aux_vision_target",
-        lambda cfg: {"provider": AUX_PICK[0], "model": AUX_PICK[1], "base_url": "http://127.0.0.1:20128/v1"},
-    )
-    called: list[str] = []
-
-    def fake(png: bytes, route: dict) -> str:
-        del png
-        called.append(f"{route['provider']}/{route['model']}")
-        if route["provider"] == SESSION[0]:
-            raise cv._NeedsVisionModel(SESSION[0], SESSION[1], "supports text input only")
-        return "A browser window."
-
-    monkeypatch.setattr(cv, "_describe_with_model", fake)
-    assert cv._describe(FRAME) == "A browser window."
-    assert called == ["commandcode/deepseek-v4.1-flash-fast", "om/auto/best-vision"]
-    assert cv._LAST_ROUTE is not None and cv._LAST_ROUTE["source"] == "auxiliary"
-
-
 def test_the_ladder_ends_at_the_session_model(monkeypatch: pytest.MonkeyPatch) -> None:
     """No third rung: a dead pick and a blind session leave nothing else to try."""
     monkeypatch.setattr(cv, "_route", lambda session_id="": _aux_route(session_sees=False))

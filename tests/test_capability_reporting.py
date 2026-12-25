@@ -11,7 +11,8 @@ Three defects made the pane claim a working model could not see:
    missed, so every resolution fell back to the config default.
 3. A pane pin used to outrank the session model, so the route the user configured in the pane
    could disagree with the model they were talking to. The pin is gone: the describe route is
-   the session model unless Hermes says it cannot see, and then the ``auxiliary.vision`` pick.
+   the ``auxiliary.vision`` backend when Hermes has one configured (Hermes' own image route),
+   otherwise the session model, with Hermes' fallback list under a text-only session.
 
 These tests pin the corrected contract. Live edges are stubbed; no config, keys or network.
 """
@@ -231,10 +232,11 @@ def _hermetic(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     monkeypatch.setattr(cv, "_WATCH_SESSION", {"id": ""})
 
 
-def test_an_unknown_verdict_does_not_detour_to_the_aux_pick(
+def test_an_explicit_aux_pick_leads_with_an_unknown_session_verdict(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """The relay case: a model the catalog cannot classify is tried, not routed around."""
+    """A configured auxiliary.vision backend is Hermes' image route; an unknown verdict does
+    not push it behind the session model."""
     monkeypatch.setattr(cv, "_active_model", lambda cfg, sid="": ("commandcode", "relay-alias", "config"))
     monkeypatch.setattr(cv, "_specified_vision", lambda cfg, p, m: None)  # unknown, not False
     monkeypatch.setattr(
@@ -244,12 +246,13 @@ def test_an_unknown_verdict_does_not_detour_to_the_aux_pick(
     )
 
     route = cv._route()
-    assert (route["provider"], route["model"]) == ("commandcode", "relay-alias")
-    assert route["source"] == "config"
+    assert (route["provider"], route["model"]) == ("om", "aux-vision")
+    assert route["source"] == "auxiliary"
+    assert (route["active_provider"], route["active_model"]) == ("commandcode", "relay-alias")
 
 
-def test_a_seeing_session_model_ignores_the_aux_pick(monkeypatch: pytest.MonkeyPatch) -> None:
-    """One place configures vision: a model that can see describes its own frames."""
+def test_a_seeing_session_model_still_follows_the_aux_pick(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Hermes sends image input to an explicit aux backend even when the main model can see."""
     monkeypatch.setattr(cv, "_active_model", lambda cfg, sid="": ("openai", "gpt-5", "session"))
     monkeypatch.setattr(cv, "_specified_vision", lambda cfg, p, m: True)
     monkeypatch.setattr(
@@ -259,9 +262,21 @@ def test_a_seeing_session_model_ignores_the_aux_pick(monkeypatch: pytest.MonkeyP
     )
 
     route = cv._route()
+    assert (route["provider"], route["model"]) == ("om", "aux-vision")
+    assert route["source"] == "auxiliary"
+    assert "fallback_model" not in route, "the pane pin is gone from the payload"
+
+
+def test_without_an_aux_pick_a_seeing_session_model_describes_its_own_frames(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """No aux backend: the model the chat is running is the vision route."""
+    monkeypatch.setattr(cv, "_active_model", lambda cfg, sid="": ("openai", "gpt-5", "session"))
+    monkeypatch.setattr(cv, "_specified_vision", lambda cfg, p, m: True)
+
+    route = cv._route()
     assert (route["provider"], route["model"]) == ("openai", "gpt-5")
     assert route["source"] == "session"
-    assert "fallback_model" not in route, "the pane pin is gone from the payload"
 
 
 def test_the_aux_pick_leads_the_ladder_and_the_session_stays_under_it(
@@ -292,10 +307,10 @@ def test_a_session_route_has_no_second_rung_without_an_aux_pick(
     assert [(r["provider"], r["model"]) for r in ladder] == [("commandcode", "session-model")]
 
 
-def test_a_session_route_gains_the_aux_pick_as_its_second_rung(
+def test_an_aux_pick_is_never_bolted_under_a_session_route(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """An unknown-verdict session model leads, with the pick underneath for a refusal."""
+    """The pick leads when configured; it is not a rescue rung under the session model."""
     monkeypatch.setattr(cv, "_route", lambda session_id="": _route(model="relay-alias"))
     monkeypatch.setattr(
         cv,
@@ -304,10 +319,7 @@ def test_a_session_route_gains_the_aux_pick_as_its_second_rung(
     )
 
     ladder = cv._describe_ladder()
-    assert [(r["provider"], r["model"], r["source"]) for r in ladder] == [
-        ("commandcode", "relay-alias", "config"),
-        ("om", "aux-vision", "auxiliary"),
-    ]
+    assert [(r["provider"], r["model"]) for r in ladder] == [("commandcode", "relay-alias")]
 
 
 # ── 4. An observed verdict outranks a catalog that does not list the model ──────────────────

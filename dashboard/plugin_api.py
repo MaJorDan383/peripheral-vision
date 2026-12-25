@@ -165,13 +165,16 @@ DEFAULT_MODEL_SCOPE = "any"
 
 LOG_KEEP = 400  # ring buffer size for descriptions
 
-# ── Vision: frames go to whatever model Hermes is running ──────────────────
-# There is no fixed vision endpoint and no plugin-level pin here. Each changed
-# frame is described by the model Hermes is CURRENTLY set to (the live session's
-# pick, else config.yaml model.provider/model.default); only when Hermes says that
-# model cannot see does the describe route fall back to the ``auxiliary.vision``
-# model configured in Hermes' own settings — the same rule Hermes applies to
-# image input. One place configures vision, so the pane cannot disagree with it.
+# ── Vision: frames follow Hermes' vision route ──────────────────────────────
+# There is no fixed vision endpoint and no plugin-level pin here. When Hermes has an
+# explicit ``auxiliary.vision`` backend configured (Settings → Models), that backend
+# is the describe route — the same rule Hermes applies to image input in auto mode
+# (``agent.image_routing._explicit_aux_vision_override``), even when the session
+# model can see. With no aux pick, frames go to the model Hermes is CURRENTLY set to
+# (the live session's pick, else config.yaml model.provider/model.default); only when
+# Hermes says that model cannot see does the route walk to the first vision-capable
+# model of Hermes' own fallback list. One place configures vision, so the pane cannot
+# disagree with it.
 # What this plugin has itself observed about a model's eyes: a route that described a frame can
 # see, one that refused image input cannot. Relays rename models per key and the catalog cannot
 # know those aliases, so a verdict learned from a real call is the only honest answer available
@@ -1243,20 +1246,21 @@ def _route(session_id: str = "") -> dict[str, Any]:
     """Resolve the model that describes frames — Hermes' own rule, not a plugin pin.
 
     Precedence:
-    1. the model the CURRENT SESSION is running, whenever Hermes does not positively say it
-       cannot see. Unknown is not evidence: a relay alias the catalog has never heard of is
-       exactly the case where trying the session model is right, and a refusal is recorded as
-       a verdict, so the ladder settles the question on the first frame instead of guessing;
-    2. the explicit ``auxiliary.vision`` pick in Hermes' config, when the session model is
-       text-only or no session/config model is known at all. That is the same fallback Hermes
-       applies to image input, and it is the only place vision is configured for this plugin:
-       the pane no longer pins a model of its own, so the two surfaces cannot disagree;
+    1. the explicit ``auxiliary.vision`` backend configured in Hermes' settings, whenever
+       there is one. Hermes itself routes image input to that backend in ``auto`` mode even
+       when the main model has native vision (``agent.image_routing.
+       _explicit_aux_vision_override``), so the describe route follows it rather than
+       second-guessing it;
+    2. the model the CURRENT SESSION is running — the fallback under that pick, and the
+       route itself when no aux backend is configured. Unknown is not evidence: a relay
+       alias the catalog has never heard of is tried, and a refusal is recorded as a verdict,
+       so the ladder settles the question on the first frame instead of guessing;
     3. the first vision-capable model from Hermes' own fallback list (proven -> verified ->
-       fallback_providers -> suggested) when the session model cannot see and no
-       auxiliary.vision pick is set. This is the same list the pane shows as vision
-       candidates — now including Hermes' own ``fallback_providers`` chain, the rungs the
-       session itself walks when its provider dies — used as the last-resort describe route
-       instead of the text-only model.
+       fallback_providers -> suggested), only when no aux pick is set and the session model
+       positively cannot see (or no session/config model is known at all). This is the same
+       list the pane shows as vision candidates — including Hermes' own
+       ``fallback_providers`` chain, the rungs the session itself walks when its provider
+       dies — used as the last-resort describe route instead of the text-only model.
     """
     sid = session_id or str(_WATCH_SESSION.get("id") or "")
     cfg = _hermes_cfg()
@@ -1267,14 +1271,17 @@ def _route(session_id: str = "") -> dict[str, Any]:
         else None
     )
     aux = _aux_vision_target(cfg)
-    # An aux block without a model names nothing this plugin can call, so it is not a fallback.
-    use_aux = bool(aux.get("model")) and (active_caps is False or not active_model)
+    # An aux block without a model names nothing this plugin can call, and a provider of
+    # ``auto`` names no endpoint this plugin can address, so neither is a pick.
+    aux_provider = str(aux.get("provider") or "").strip() or active_provider
+    aux_model = str(aux.get("model") or "").strip()
+    use_aux = bool(aux_model) and aux_provider.lower() not in {"", "auto"}
     if use_aux:
-        # The session model cannot see (or there is none): the configured aux backend describes.
-        provider = aux["provider"] or active_provider
-        model = aux["model"] or active_model
+        # Hermes has an auxiliary.vision backend: it is the image route, session model or not.
+        provider = aux_provider
+        model = aux_model
         source = "auxiliary"
-        base_url = aux["base_url"] or _endpoint(cfg, provider, sid)[0]
+        base_url = aux.get("base_url") or _endpoint(cfg, provider, sid)[0]
     elif active_caps is False or not active_model:
         # No aux pick and the session model is text-only (or absent): walk Hermes' own
         # vision fallback list — proven, then declared, then name-suggested — and use the
@@ -1826,59 +1833,24 @@ def _session_route(primary: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def _aux_route(primary: dict[str, Any]) -> Optional[dict[str, Any]]:
-    """The configured ``auxiliary.vision`` model as a describe route, or None when unpicked.
-
-    The rung under a session model that is only *believed* able to see: an unknown catalog verdict
-    is tried first (that is the honest default), but a frame the session model refuses must fall
-    straight through to the model Hermes itself would hand an image to, without pausing the watch.
-    A provider of ``auto`` names no endpoint this plugin can address, so it is not a rung.
-    """
-    cfg = _hermes_cfg()
-    aux = _aux_vision_target(cfg)
-    provider = str(aux.get("provider") or "")
-    model = str(aux.get("model") or "")
-    if not model or provider.lower() in {"", "auto"}:
-        return None
-    sid = str(primary.get("session_id") or "")
-    return {
-        "provider": provider,
-        "model": model,
-        "source": "auxiliary",
-        "active_provider": primary.get("active_provider"),
-        "active_model": primary.get("active_model"),
-        "active_source": primary.get("active_source"),
-        "session_id": sid,
-        "active_supports_vision": primary.get("active_supports_vision"),
-        "supports_vision": _specified_vision(cfg, provider, model),
-        "base_url": aux.get("base_url") or _endpoint(cfg, provider, sid)[0],
-    }
-
-
 def _describe_ladder() -> list[dict[str, Any]]:
-    """The routes to try, best first: what Hermes is running, then what it can see.
+    """The routes to try, best first: Hermes' vision pick, then the model it is running.
 
-    1. the resolved route — the session model, or the ``auxiliary.vision`` pick when that model
-       cannot see;
-    2. the other one of those two. A session model whose capability is unknown leads the ladder
-       (the first frame settles it), and the aux pick sits underneath so a refusal costs one call
-       rather than the feature; when the aux pick leads, the session model sits underneath for the
-       same reason — a pick whose key or endpoint is unavailable must not leave a text-only error
-       where a working model exists.
+    1. the resolved route — the ``auxiliary.vision`` backend when Hermes has one configured
+       (Hermes' own image route, even when the session model can see), otherwise the session
+       model, otherwise the first vision-capable model of Hermes' fallback list;
+    2. the session model underneath an aux pick: a pick whose key, endpoint or model id stops
+       working must cost one call rather than the feature. With no pick configured there is no
+       second rung — the session model IS the fallback, so there is nothing left to fall to.
 
     There is no third rung: the pane used to pin a model of its own, which only ever existed to
     outrank the session model. Vision is configured in Hermes' settings, and the fallback is the
-    model Hermes itself falls back to.
+    model Hermes itself is running.
     """
     primary = _route()
     routes = [primary]
-    if primary.get("source") == "auxiliary":
-        if primary.get("active_model"):
-            routes.append(_session_route(primary))
-    else:
-        aux = _aux_route(primary)
-        if aux:
-            routes.append(aux)
+    if primary.get("source") == "auxiliary" and primary.get("active_model"):
+        routes.append(_session_route(primary))
     out: list[dict[str, Any]] = []
     seen: set[str] = set()
     for route in routes:

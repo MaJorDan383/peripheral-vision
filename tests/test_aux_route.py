@@ -1,13 +1,12 @@
-"""Route precedence: descriptions follow Hermes' own model, with the aux pick as the fallback.
+"""Route precedence: descriptions follow Hermes' vision route — the aux pick, else the model.
 
-There is no plugin-level pin any more. Frames go to the model the live session is running
-whenever Hermes does not positively report that it cannot see; only a text-only session model
-(the exact case Hermes itself detours around) sends them to the ``auxiliary.vision`` model
-configured in Hermes' settings. With no aux pick either, the first vision-capable model from
-Hermes' own fallback list (proven, then declared, then name-suggested) takes over; only when
-that list is empty does the text-only session model keep the route. Unknown capability keeps
-the session model, because a relay alias the catalog has never heard of is decided by the
-first described frame, not by a guess.
+There is no plugin-level pin any more. When Hermes has an explicit ``auxiliary.vision`` backend
+configured in its settings, that backend describes frames: it is Hermes' own image route in auto
+mode (``agent.image_routing._explicit_aux_vision_override``), even when the session model can
+see. With no aux pick, frames go to the model the live session is running; only when Hermes
+positively reports that model cannot see does the route walk Hermes' own fallback list (proven,
+then declared, then name-suggested). Unknown capability keeps the session model, because a relay
+alias the catalog has never heard of is decided by the first described frame, not by a guess.
 
 All live edges of ``_route()`` are stubbed (active model, capability lookup, endpoint resolution,
 config) so this runs with no config, no keys, no network.
@@ -56,25 +55,36 @@ def _use_cfg(monkeypatch: pytest.MonkeyPatch, cfg: dict, specified=None) -> None
         monkeypatch.setattr(api, "_specified_vision", specified)
 
 
-def test_a_seeing_session_model_describes_its_own_frames(stubbed, monkeypatch):
-    """An aux pick cannot hijack a session model that can see: the chat's model leads."""
+def test_an_aux_pick_leads_even_when_the_session_model_can_see(stubbed, monkeypatch):
+    """Hermes routes image work to an explicit auxiliary.vision backend, so the route follows it."""
     calls: list[tuple[str, str]] = []
     _use_cfg(monkeypatch, _cfg(K_AUX), specified=lambda cfg, p, m: calls.append((p, m)) or True)
     route = api._route("sess-1")
-    assert route["source"] == "session"
-    assert (route["provider"], route["model"]) == ("commandcode", "deepseek-v4.1-flash")
-    # Capability is resolved for the ROUTE's model, and the session is named as the active one.
+    assert route["source"] == "auxiliary"
+    assert (route["provider"], route["model"]) == ("omni", "auto/best-vision")
+    assert route["base_url"] == "http://localhost:20128/v1"
+    # The session is still resolved and named as the active model (it is the fallback rung).
     assert ("commandcode", "deepseek-v4.1-flash") in calls
     assert route["active_source"] == "session"
     assert route["active_supports_vision"] is True
+    assert route["supports_vision"] is True
 
 
-def test_unknown_capability_keeps_the_session_model(stubbed, monkeypatch):
-    """A relay alias the catalog cannot classify must be tried, not detoured around."""
-    _use_cfg(monkeypatch, _cfg(K_AUX), specified=lambda cfg, p, m: None)
+def test_unknown_capability_keeps_the_session_model_without_an_aux_pick(stubbed, monkeypatch):
+    """No aux backend: a relay alias the catalog cannot classify must be tried, not detoured around."""
+    _use_cfg(monkeypatch, _cfg(), specified=lambda cfg, p, m: None)
     route = api._route("sess-1")
     assert route["source"] == "session"
     assert route["model"] == "deepseek-v4.1-flash"
+
+
+def test_an_aux_pick_leads_when_the_session_verdict_is_unknown(stubbed, monkeypatch):
+    """Unknown is not evidence against the pick either: Hermes would send the image to the aux."""
+    _use_cfg(monkeypatch, _cfg(K_AUX), specified=lambda cfg, p, m: None)
+    route = api._route("sess-1")
+    assert route["source"] == "auxiliary"
+    assert (route["provider"], route["model"]) == ("omni", "auto/best-vision")
+    assert route["active_supports_vision"] is None
 
 
 def test_placeholder_aux_block_is_not_a_pick(stubbed, monkeypatch):
@@ -106,8 +116,8 @@ def test_aux_without_base_url_resolves_the_endpoint(stubbed, monkeypatch):
     assert route["base_url"] == "http://resolved/omni/v1"
 
 
-def test_a_text_only_session_model_falls_back_to_the_aux_pick(stubbed, monkeypatch):
-    """The one branch the aux pick exists for: the chat's model cannot read a frame."""
+def test_a_text_only_session_model_is_served_by_the_aux_pick(stubbed, monkeypatch):
+    """The text-only session case: the configured aux backend describes, the session is reported."""
     _use_cfg(monkeypatch, _cfg(K_AUX), specified=lambda cfg, p, m: False)
     route = api._route("sess-1")
     assert route["source"] == "auxiliary"

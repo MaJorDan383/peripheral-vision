@@ -1810,7 +1810,7 @@ function PeripheralVisionPane({ ctx }) {
                 className: 'hermes-pv-info-note',
                 children:
                   visionRoute.source === 'auxiliary'
-                    ? 'auxiliary vision — the session model cannot see'
+                    ? 'auxiliary vision — Hermes routes image work here'
                     : visionRoute.source === 'fallback_list'
                       ? 'vision fallback list — no auxiliary pick, session model cannot see'
                     : visionRoute.active_source === 'session'
@@ -1840,7 +1840,9 @@ function PeripheralVisionPane({ ctx }) {
                   jsx('span', { className: 'hermes-pv-info-note', children: 'nothing watched yet' })
                 ]
               }),
-          visionRoute.source === 'auxiliary' && visionRoute.active_model
+          visionRoute.source === 'auxiliary' &&
+          visionRoute.active_model &&
+          visionRoute.active_supports_vision === false
             ? jsx('span', {
                 className: 'hermes-pv-info-note',
                 children: `session model ${visionRoute.active_model} cannot see — using the auxiliary vision model`
@@ -1860,7 +1862,7 @@ function PeripheralVisionPane({ ctx }) {
                   jsx('span', {
                     className: 'text-(--ui-text-quaternary)',
                     children:
-                      "Watching keeps running, but nothing is sent to a model that can't see images. Switch this chat to a vision-capable model, or set one under Settings → Models → auxiliary vision: descriptions follow that model whenever the session model is text-only."
+                      "Watching keeps running, but nothing is sent to a model that can't see images. Switch this chat to a vision-capable model, or set one under Settings → Models → auxiliary vision: descriptions follow Hermes' auxiliary vision model when one is set, otherwise this chat's model."
                   }),
                   visionData.detail
                     ? jsx('span', {

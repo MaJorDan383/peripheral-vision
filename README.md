@@ -36,9 +36,10 @@ further where computer use cannot:
 - **Display capture** — grabs whole displays: a GDI screen grab on Windows, `import`/`grim` or the desktop portal on Linux
 - **Window capture** — captures a single application window's *own* pixels: PrintWindow, falling back to a DWM thumbnail (the same path that serves a minimized window's last frame), and only screen-grabbing a window that is actually on top of its own area
 - **Camera capture** — enumerates cameras and grabs frames (DirectShow on Windows, V4L2 on Linux); a camera's row states the mode a watch negotiates — the largest its driver offers — which is the size its frames come back at
-- **Vision routing** — sends frames to the model the live session is running, or to your
-  `auxiliary.vision` model when Hermes reports that one cannot see; if no auxiliary
-  vision pick is configured, it falls back through a list of vision-capable models
+- **Vision routing** — sends frames to your `auxiliary.vision` model when Hermes has one set up
+  (the same backend Hermes sends image input to, even when the main model can see), otherwise
+  to the model the live session is running; if that model cannot see and no auxiliary vision
+  pick is configured, it falls back through a list of vision-capable models
 - **Pre-LLM context injection** — adds live descriptions to a turn through the `pre_llm_call` hook, gated by the inject mode (picked in the pane, or `PV_VISION_INJECT_MODE`) so a screen that has not moved does not pay for itself on every turn
 - **Desktop pane** — shows a live preview with monitor/window/camera picker and vision model candidates. Picker thumbnails load lazily as rows come near the viewport (only a handful of `/preview` captures run at once, bounded to 4), `window-<hwnd>` lookups are direct (no full enumeration) and window exe lookups are cached briefly, so a 150-window list opens quickly instead of grabbing every row at once
 - **Snapshots** — two always-visible buttons in the composer, right of its **+** button: a camera frame, or a drag-cropped screenshot of a display or window, lands in the message input ready to send; their source menus show the same live preview thumbnails as the pane's picker
@@ -223,12 +224,15 @@ the Hermes backend (the desktop app inherits your user environment):
 
 Choosing the vision model is **not** an environment variable, and the plugin does not keep a
 vision model of its own. Frames go to the model Hermes itself would use for an image, in this
-order: the model the live session is running, unless Hermes reports that it cannot see; then the
-`auxiliary.vision` model picked in Hermes' own settings (Settings → Models), which is the same
-fallback Hermes applies to image input. An *unknown* verdict is not "cannot see": a relay alias
-the catalog has never heard of is tried, and the refusal (or the successful description) is
-recorded as this plugin's own evidence. The session model also stays on the ladder under an aux
-pick, so a pick that stops working costs one frame rather than the feature. A route that answers
+order: the `auxiliary.vision` model picked in Hermes' own settings (Settings → Models) whenever
+one is set up — the same backend Hermes routes image input to in `auto` mode, even when the main
+model can see; otherwise the model the live session is running. An *unknown* verdict is not "cannot
+see": a relay alias the catalog has never heard of is tried, and the refusal (or the successful
+description) is recorded as this plugin's own evidence. The session model also stays on the ladder
+under an aux pick, so a pick that stops working costs one frame rather than the feature. With no
+aux pick and a session model Hermes positively reports as text-only, the route walks the first
+vision-capable model of Hermes' own fallback list (proven, then declared, then
+`fallback_providers`). A route that answers
 `400/401/403/404/405/422` — or cannot be reached — is set aside for five minutes and tried no
 more, so a setting you fix recovers by itself. When nothing on the ladder can see, the pane names
 the model that blocks you, the setting at fault and how to resume. Versions before 1.6.0 could
@@ -407,7 +411,8 @@ This plugin captures screen content and enumerates window titles. Key facts:
   `log.jsonl` clears the plugin's own log; it does not remove the copies already recorded in your
   sessions.
 - **Frames leave this machine.** Each changed frame is encoded and sent to whichever
-  vision-capable model the live session is running, with the built-in prompt. On a cloud
+  vision-capable model Hermes routes images to (the `auxiliary.vision` model when one is set up,
+  otherwise the model the live session is running), with the built-in prompt. On a cloud
   provider that is a third-party API. Nothing is captured or sent while no source is selected,
   and stopping the watch ends it immediately.
 - **Every described frame is a model call** — billed and rate-limited like any other call on

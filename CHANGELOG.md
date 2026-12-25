@@ -3,6 +3,24 @@
 All notable changes to this plugin. Nothing before the first public release was published, so
 `1.0.0` covers the whole plugin as shipped.
 
+## [2.9.8] - 2026-12-25
+
+### Changed
+- **An `auxiliary.vision` backend leads the describe route when Hermes has one set up.** The
+  precedence was inverted: an explicit `auxiliary.vision` pick is Hermes' own image route
+  (`agent.image_routing._explicit_aux_vision_override`) and Hermes sends image work there even
+  when the main model has native vision, so frames now follow that backend first. The session
+  model sits underneath it as the fallback rung, so a pick that stops working (refused key,
+  dead endpoint, missing model) still costs one call rather than the feature. With no aux pick
+  the session model is the route, and a text-only session still walks Hermes' fallback list.
+  An aux block without a model, or naming provider `auto`, is not a pick and leaves the session
+  model in place (the route and the ladder now share one predicate for that).
+
+- **Pane text reworded for the new order.** The 'Describing with' note reads `auxiliary vision —
+  Hermes routes image work here`; the 'session model … cannot see' line only appears when
+  Hermes actually reports the session model as text-only, and the paused-pane hint says
+  descriptions follow the auxiliary vision model when one is set, otherwise this chat's model.
+
 ## [2.9.7] - 2026-12-25
 
 ### Changed
