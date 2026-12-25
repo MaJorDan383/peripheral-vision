@@ -301,7 +301,7 @@ def test_the_snapshot_tools_carry_capture_control() -> None:
     assert "jsx('span', { children: 'Control' })" in pane
     assert "children: 'Capture control:'" not in pane, 'the label is stacked, no inline colon line'
     # The label has no box of its own any more: it lives inside the capsule.
-    assert ".hermes-pv-capture-label{display:inline-flex;flex-direction:column;align-items:center;justify-content:center;align-self:stretch;padding:0 8px 0 11px;" in pane
+    assert ".hermes-pv-capture-label{display:inline-flex;flex-direction:column;align-items:center;justify-content:center;align-self:stretch;padding:0 7.2px 0 9.9px;" in pane
     capture_label_line = next(
         line for line in pane.splitlines() if line.startswith(".hermes-pv-capture-label{")
     )
@@ -316,7 +316,7 @@ def test_the_snapshot_tools_carry_capture_control() -> None:
     assert "className: `hermes-pv-capture-opt is-model${modelSnapshotsOn ? ' is-on' : ''}`," in pane
     assert "jsx('span', { children: 'User' })" in pane
     assert "jsx('span', { children: 'Model' })" in pane
-    assert "jsx(Codicon, { name: 'account', size: '0.8125rem' })" in pane
+    assert "jsx(Codicon, { name: 'account', size: '0.75rem' })" in pane
     assert "jsx(Codicon, { name: 'copilot', size: '0.8125rem' })" not in pane
     # Custom eye + sparkle SVG for the Model side of the pill (idea A).
     assert "className: 'hermes-pv-model-glyph'," in pane
@@ -326,11 +326,11 @@ def test_the_snapshot_tools_carry_capture_control() -> None:
     assert "jsx('circle', { cx: 8, cy: 8.7, r: 1.9 })" in pane
     assert "d: 'M12.2 1.9l.55 1.5 1.5.55-1.5.55-.55 1.5-.55-1.5-1.5-.55 1.5-.55z'," in pane
     assert "fill: 'currentColor'," in pane and "stroke: 'none'" in pane
-    assert ".hermes-pv-capture-opt .hermes-pv-model-glyph{display:block;flex:0 0 auto;width:0.8125rem;height:0.8125rem;color:currentColor}" in pane
+    assert ".hermes-pv-capture-opt .hermes-pv-model-glyph{display:block;flex:0 0 auto;width:0.75rem;height:0.75rem;color:currentColor}" in pane
     assert "name: modelSnapshotsOn ? 'unlock' : 'lock'" not in pane, "padlock glyphs are gone"
     # Capsule outline + important overrides (the lane's button rules outrank plain rules).
-    assert ".hermes-pv-capture-switch{display:inline-flex;align-items:center;gap:0;height:1.75rem;padding:2px;border-radius:999px;border:1px solid var(--ui-stroke-secondary)" in pane
-    assert "height:100%!important;margin:0!important;padding:0 9px!important;border:0!important;border-radius:0!important;background:transparent!important;" in pane
+    assert ".hermes-pv-capture-switch{display:inline-flex;align-items:center;gap:0;height:1.575rem;padding:1.8px;border-radius:999px;border:1px solid var(--ui-stroke-secondary)" in pane
+    assert "height:100%!important;margin:0!important;padding:0 8.1px!important;border:0!important;border-radius:0!important;background:transparent!important;" in pane
     assert "color:var(--ui-text-tertiary)!important" in pane
     assert ".hermes-pv-capture-opt.is-user{border-radius:999px 0 0 999px!important}" in pane
     assert ".hermes-pv-capture-opt.is-model{border-radius:0 999px 999px 0!important}" in pane

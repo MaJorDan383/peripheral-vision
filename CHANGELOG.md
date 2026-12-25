@@ -3,6 +3,14 @@
 All notable changes to this plugin. Nothing before the first public release was published, so
 `1.0.0` covers the whole plugin as shipped.
 
+## [2.9.0] - 2026-12-25
+
+### Changed
+- **Capture control pill scaled to ~90%.** The whole capsule shrinks uniformly: height
+  1.75 -> 1.575rem, option text 11 -> 10px, stacked label 9 -> 8px, icons 13 -> 12px, with
+  paddings, gaps, and the divider trimmed proportionally. Affects geometry only - colors,
+  states, tooltips, and behavior are untouched.
+
 ## [2.8.9] - 2026-12-25
 
 ### Changed
