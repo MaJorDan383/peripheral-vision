@@ -1566,9 +1566,9 @@ function PeripheralVisionPane({ ctx }) {
                       jsx('path', { d: 'M0 20C40 35 120 35 160 20' }, 'lid-upper'),
                       jsx('path', { d: 'M0 23C40 40 120 40 160 23' }, 'lid-lower'),
                       jsx('path', { d: 'M32 32.4C27 35 24 38.5 22 43.4', strokeWidth: 0.9, opacity: 0.58 }, 'lash-1'),
-                      jsx('path', { d: 'M56 34.9C52.5 37.5 50.5 40.8 49.5 45.2', strokeWidth: 0.9, opacity: 0.58 }, 'lash-2'),
-                      jsx('path', { d: 'M80 35.7C79.3 38.2 79.3 40.8 80 44.4', strokeWidth: 0.9, opacity: 0.58 }, 'lash-3'),
-                      jsx('path', { d: 'M104 34.9C107.5 37.5 109.5 40.8 110.5 45.2', strokeWidth: 0.9, opacity: 0.58 }, 'lash-4'),
+                      jsx('path', { d: 'M56 34.9C52.5 37.5 50 42.9 48.6 49.4', strokeWidth: 0.9, opacity: 0.58 }, 'lash-2'),
+                      jsx('path', { d: 'M80 35.7C79.3 38.2 80 44.3 81.4 51.4', strokeWidth: 0.9, opacity: 0.58 }, 'lash-3'),
+                      jsx('path', { d: 'M104 34.9C107.5 37.5 110 42.9 111.4 49.4', strokeWidth: 0.9, opacity: 0.58 }, 'lash-4'),
                       jsx('path', { d: 'M128 32.4C133 35 136 38.5 138 43.4', strokeWidth: 0.9, opacity: 0.58 }, 'lash-5')
                     ]
                   })
@@ -1614,9 +1614,9 @@ function PeripheralVisionPane({ ctx }) {
                     children: [
                       jsx('path', { d: 'M0 11C22 19.5 76 19.5 98 11' }, 'lid-upper'),
                       jsx('path', { d: 'M0 14.5C22 24 76 24 98 14.5' }, 'lid-lower'),
-                      jsx('path', { d: 'M28 20.8C24.5 22.2 22.5 24.2 21.5 26.8', strokeWidth: 0.9, opacity: 0.58 }, 'lash-1'),
-                      jsx('path', { d: 'M49 21.9C49 24 49 25.8 49 28', strokeWidth: 0.9, opacity: 0.58 }, 'lash-2'),
-                      jsx('path', { d: 'M70 20.8C73.5 22.2 75.5 24.2 76.5 26.8', strokeWidth: 0.9, opacity: 0.58 }, 'lash-3')
+                      jsx('path', { d: 'M28 20.8C24.5 22.2 22.1 25.3 20.7 28.9', strokeWidth: 0.9, opacity: 0.58 }, 'lash-1'),
+                      jsx('path', { d: 'M49 21.9C49 24 49 27.7 49 31.8', strokeWidth: 0.9, opacity: 0.58 }, 'lash-2'),
+                      jsx('path', { d: 'M70 20.8C73.5 22.2 75.9 25.3 77.3 28.9', strokeWidth: 0.9, opacity: 0.58 }, 'lash-3')
                     ]
                   })
                 }),

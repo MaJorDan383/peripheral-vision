@@ -3,6 +3,19 @@
 All notable changes to this plugin. Nothing before the first public release was published, so
 `1.0.0` covers the whole plugin as shipped.
 
+## [2.8.6] - 2026-12-25
+
+### Fixed
+- **Eyelashes touch the inside edge of the oval.** On both closed-eye buttons the three
+  inner lashes floated above the oval border while only the outer lashes reached it.
+  Each inner lash now extends along its own end tangent until its tip lands just past
+  the inside edge (Choose-source lashes 2–4 extended ~4.3 / 7.0 / 4.3 viewBox units;
+  Stop lashes 1–3 extended ~2.1 / 3.8 / 2.1), so every lash meets the border and is
+  clipped by it exactly like the outer lashes.
+
+### Tests
+- Tests: full suite green; ruff clean; `hermes plugins validate` passed; JS OK.
+
 ## [2.8.5] - 2026-12-23
 
 ### Fixed
