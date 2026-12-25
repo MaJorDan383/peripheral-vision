@@ -1,5 +1,5 @@
 name: peripheral-vision
-version: 2.9.1
+version: 2.9.2
 description: >-
   Peripheral vision for the conversation — continuously watch a whole display,
   an individual application window (including one behind another app), or a

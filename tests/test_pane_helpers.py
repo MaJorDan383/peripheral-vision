@@ -296,7 +296,7 @@ def test_the_snapshot_tools_carry_capture_control() -> None:
     assert "className: 'hermes-pv-capture-switch',\n        role: 'group'" in pane
     assert "'aria-label': 'capture control — who may capture: user or model'" in pane
     assert pane.index("className: 'hermes-pv-capture-label'") > pane.index("className: 'hermes-pv-capture-switch'")
-    assert "className: 'hermes-pv-capture-divider', 'aria-hidden': true" in pane
+    assert "hermes-pv-capture-divider" not in pane, "no divider after the label"
     assert "jsx('span', { children: 'Capture' })" in pane
     assert "jsx('span', { children: 'Control' })" in pane
     assert "children: 'Capture control:'" not in pane, 'the label is stacked, no inline colon line'
@@ -334,7 +334,8 @@ def test_the_snapshot_tools_carry_capture_control() -> None:
     assert "color:var(--ui-text-tertiary)!important" in pane
     assert ".hermes-pv-capture-opt.is-user{border-radius:999px 0 0 999px!important}" in pane
     assert ".hermes-pv-capture-opt.is-model{border-radius:0 999px 999px 0!important}" in pane
-    assert "color:var(--ui-accent)!important;background:color-mix(in srgb,var(--ui-accent) 14%,transparent)!important;box-shadow:" in pane
+    assert "color:var(--ui-accent)!important;box-shadow:" in pane
+    assert "color-mix(in srgb,var(--ui-accent) 14%" not in pane, "no highlight wash on the active option"
     assert ".hermes-pv-capture-opt:focus-visible{outline:2px solid var(--ui-accent);outline-offset:-2px}" in pane
     # Clicking User revokes immediately (and does nothing when already User); clicking Model
     # opens the scope popup — it never POSTs until the popup is confirmed.

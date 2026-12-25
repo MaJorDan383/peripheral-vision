@@ -3,6 +3,15 @@
 All notable changes to this plugin. Nothing before the first public release was published, so
 `1.0.0` covers the whole plugin as shipped.
 
+## [2.9.2] - 2026-12-25
+
+### Changed
+- **Flat capture control pill.** Removed the background highlights from the capture control
+  capsule: the 4% capsule wash and the active option's 14%/18% accent fills are gone (the
+  active option stays accent-colored with its inset ring and shadow, hover keeps its color).
+  Borders, outlines, icons, and both option buttons are untouched, and the divider after the
+  stacked Capture Control label is removed.
+
 ## [2.9.1] - 2026-12-25
 
 ### Changed
