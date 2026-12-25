@@ -3,6 +3,15 @@
 All notable changes to this plugin. Nothing before the first public release was published, so
 `1.0.0` covers the whole plugin as shipped.
 
+## [2.9.1] - 2026-12-25
+
+### Changed
+- **Denser lash fans.** The Choose-source eye's fringe doubles from 5 to 10 lashes and the
+  Stop eye's quadruples from 5 to 20. Fans regenerate along the same lower-lid bezier arc
+  with the same span, strokeWidth 0.9 / opacity 0.58, and the per-lash sweep interpolated
+  from the old samples, so every tip still lands on the inside edge (ellipse metric
+  1.023-1.050, matching the original fans) and the outermost lashes are the old endpoints.
+
 ## [2.9.0] - 2026-12-25
 
 ### Changed
