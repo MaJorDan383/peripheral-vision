@@ -799,23 +799,65 @@ def _live_session_record(session_id: str) -> Optional[dict[str, Any]]:
     return None
 
 
+def _stored_session_route(session_id: str) -> tuple[str, str]:
+    """(provider, model) from the profile session store — the cross-process truth.
+
+    The desktop API runs inside the plugin host child (``plugins.isolation: host``), a process
+    where the gateway's ``_sessions`` registry does not exist: sessions live in the Hermes
+    process, so the in-process lookup reads an empty dict here and every frame silently fell
+    back to ``config.yaml``'s default. The session store is the one place this process can
+    still see the conversation (the same store ``DashboardServices.recent_sessions`` reads):
+    its ``model`` cell is kept current on every turn — provider-qualified for relays
+    (``auto/best-coding``) — and its ``model_config`` cell carries the provider the session is
+    actually routed through (``_context_route.provider``, else the billing provider).
+    """
+    if not session_id:
+        return ("", "")
+    try:
+        from persistence.conversation.sessions import SessionId
+        from persistence_assembly import open_persistence_reader, profile_scope
+
+        scope = profile_scope()
+        with open_persistence_reader(scope.profile_dir) as reader:
+            target = SessionId(session_id)
+            if not reader.sessions.owns_session(target):
+                return ("", "")
+            record = reader.sessions.get(target)
+    except Exception:
+        return ("", "")
+    if record is None:
+        return ("", "")
+    model = str(record.model or "").strip()
+    if not model:
+        return ("", "")
+    provider = ""
+    route = record.model_config.get("_context_route") if isinstance(record.model_config, dict) else None
+    if isinstance(route, dict):
+        provider = str(route.get("provider") or "").strip()
+    provider = provider or str(record.billing_provider or "").strip()
+    return (provider, model)
+
+
 def _live_session_model(session_id: str) -> tuple[str, str]:
     """(provider, model) the given LIVE chat session is running right now.
 
     The user picks a model per conversation, which outranks ``config.yaml``'s
     default: frames must go to the model on screen, not to whatever the config
-    happens to name. This runs inside the desktop's own ``serve`` backend, so the
-    live session registry is right here — and ``_session_info`` is the same
-    resolver the app renders from, so both surfaces agree by construction.
+    happens to name. The gateway's live registry answers when it is reachable
+    (``plugins.isolation: in_process``); under the default host isolation this
+    process has no registry, so the profile session store answers instead — the
+    same store the Hermes process writes on every turn, so both surfaces agree.
 
     A session whose agent has not been built yet (a resumed chat, a lazily created
-    one) carries its route in ``model_override`` and, failing that, runs the
-    profile default — so answer from those instead of reporting "no live session"
+    one) carries its route in ``model_override`` and, failing that, the store's
+    ``model`` cell — so answer from those instead of reporting "no live session"
     and silently describing with a different model than the one on screen.
     """
     session = _live_session_record(session_id)
     if session is None:
-        return ("", "")
+        # Not in this process' registry (the usual case under ``plugins.isolation: host``):
+        # the session store still knows the model the on-screen conversation is running.
+        return _stored_session_route(session_id)
     agent = session.get("agent")
     if agent is not None:
         try:
@@ -834,6 +876,9 @@ def _live_session_model(session_id: str) -> tuple[str, str]:
             str(override.get("provider") or "").strip(),
             str(override.get("model") or "").strip(),
         )
+    stored = _stored_session_route(session_id)
+    if stored[1]:
+        return stored
     try:
         from tui_gateway.model_switch import _session_default_route
 
@@ -1194,9 +1239,11 @@ def _route(session_id: str = "") -> dict[str, Any]:
        applies to image input, and it is the only place vision is configured for this plugin:
        the pane no longer pins a model of its own, so the two surfaces cannot disagree;
     3. the first vision-capable model from Hermes' own fallback list (proven -> verified ->
-       suggested across configured providers) when the session model cannot see and no
+       fallback_providers -> suggested) when the session model cannot see and no
        auxiliary.vision pick is set. This is the same list the pane shows as vision
-       candidates, used as the last-resort describe route instead of the text-only model.
+       candidates — now including Hermes' own ``fallback_providers`` chain, the rungs the
+       session itself walks when its provider dies — used as the last-resort describe route
+       instead of the text-only model.
     """
     sid = session_id or str(_WATCH_SESSION.get("id") or "")
     cfg = _hermes_cfg()
@@ -1324,6 +1371,17 @@ def _vision_candidates(cfg: dict[str, Any], route: dict[str, Any]) -> list[dict[
         add(provider, model, f"{provider} · {model} (described a frame)")
     for provider, model in verified:
         add(provider, model)
+    # Hermes' own fallback chain (``fallback_providers`` / legacy ``fallback_model``): the
+    # ordered rungs the session itself walks when its provider dies. They sit between declared
+    # and name-guessed candidates — an entry the user listed as a usable backup outranks a
+    # name guess but is not evidence it can see, the way a described frame or a declared flag is.
+    fallbacks = cfg.get("fallback_providers")
+    if not isinstance(fallbacks, list) and isinstance(cfg.get("fallback_model"), dict):
+        fallbacks = [cfg.get("fallback_model")]
+    for entry in fallbacks if isinstance(fallbacks, list) else []:
+        if not isinstance(entry, dict):
+            continue
+        add(str(entry.get("provider") or "").strip(), str(entry.get("model") or "").strip())
     for provider, model in suggested:
         # A name hint is a guess; an observation is evidence. A model this plugin has already
         # watched fail is not offered again just because its name contains "vision".

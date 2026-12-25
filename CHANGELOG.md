@@ -3,6 +3,25 @@
 All notable changes to this plugin. Nothing before the first public release was published, so
 `1.0.0` covers the whole plugin as shipped.
 
+## [2.9.5] - 2026-12-25
+
+### Fixed
+- **Frames followed the config default instead of the live session model.** The dashboard API
+  runs in the plugin host child (`plugins.isolation: host`), a process where the gateway's
+  session registry does not exist, so every `from tui_gateway import server` lookup read an
+  empty `_sessions` and routing silently fell back to `config.yaml`'s default
+  (`model_source: config` on every watch_start). The resolver now answers from the profile
+  session store — the same cross-process store `DashboardServices.recent_sessions` reads —
+  whose `model` cell is the provider-qualified model of the on-screen conversation, with the
+  routed provider from `model_config._context_route` (else the billing provider). The
+  in-process registry lookup stays first for `isolation: in_process` installs.
+- **Hermes' fallback chain is now a rung of the vision fallback list.** With no
+  `auxiliary.vision` pick and a session model that cannot see, the walk order is proven ->
+  declared -> `fallback_providers` (legacy `fallback_model` honored) -> name-suggested, so
+  the rungs the session itself walks when its provider dies are tried before name guesses.
+- Verified live: the mounted API now reports `active_source: session` with the session's
+  real model, and the ladder skips the chain entry when it equals the (dead) session pair.
+
 ## [2.9.4] - 2026-12-25
 
 ### Changed
