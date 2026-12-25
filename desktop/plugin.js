@@ -1559,8 +1559,8 @@ function PeripheralVisionPane({ ctx }) {
                     strokeLinejoin: 'miter',
                     children: [
                       jsx('path', { d: 'M1 26C40 0.7 120 0.7 159 26C120 51.3 40 51.3 1 26Z' }, 'open-eye-outline'),
-                      jsx('circle', { cx: 80, cy: 26, r: 17.975, fill: '#888', stroke: 'none' }, 'open-iris'),
-                      jsx('circle', { cx: 80, cy: 26, r: 17.975, fill: '#000', stroke: 'none' }, 'open-pupil')
+                      jsx('circle', { cx: 80, cy: 26, r: 17.975, fill: '#c0c0c0', stroke: 'none' }, 'open-iris'),
+                      jsx('circle', { cx: 80, cy: 26, r: 8, fill: '#000', stroke: 'none' }, 'open-pupil')
                     ]
                   })
                 }),

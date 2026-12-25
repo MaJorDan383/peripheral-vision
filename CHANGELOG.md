@@ -11,7 +11,9 @@ All notable changes to this plugin. Nothing before the first public release was 
   so no leftover oval pokes out past the corner points.
 - **Pupil spans the eye vertically.** The open eye's iris/pupil disc now reaches the inner edges of the
   upper and lower lids at top and bottom center (radius 17.975 = lid min-distance 18.975 minus half the
-  2-unit lid stroke), staying inside the almond everywhere else.
+  2-unit lid stroke), staying inside the almond everywhere else. The iris is bright
+  silver (#c0c0c0) so it reads against the pupil, which is a smaller black disc at
+  eye center.
 
 ## [2.8.6] - 2026-12-25
 

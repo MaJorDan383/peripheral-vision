@@ -438,14 +438,15 @@ def test_the_source_button_is_a_centered_eye_shaped_oval() -> None:
     assert "className: 'hermes-pv-eye-open'," in button_block
     assert "className: 'hermes-pv-eye-closed'," in button_block
     # Open eye is a pointed almond matching the closed-eye lid geometry (viewBox 160 x 52),
-    # with the iris/pupil a full-height black disc touching the lid inner edges at
-    # top/bottom center (lid min-dist 18.975 minus half the 2-unit stroke = 17.975).
+    # with a bright silver iris (full-height, touching the lid inner edges at
+    # top/bottom center: lid min-dist 18.975 minus half the 2-unit stroke = 17.975)
+    # around a black pupil.
     assert "jsx('svg', {" in button_block and "className: 'hermes-pv-eye-open-svg'," in button_block
     assert "viewBox: '0 0 160 52'," in button_block
     assert "preserveAspectRatio: 'none'," in button_block
     assert "jsx('path', { d: 'M1 26C40 0.7 120 0.7 159 26C120 51.3 40 51.3 1 26Z' }, 'open-eye-outline')" in button_block
-    assert "jsx('circle', { cx: 80, cy: 26, r: 17.975, fill: '#888', stroke: 'none' }, 'open-iris')" in button_block
-    assert "jsx('circle', { cx: 80, cy: 26, r: 17.975, fill: '#000', stroke: 'none' }, 'open-pupil')" in button_block
+    assert "jsx('circle', { cx: 80, cy: 26, r: 17.975, fill: '#c0c0c0', stroke: 'none' }, 'open-iris')" in button_block
+    assert "jsx('circle', { cx: 80, cy: 26, r: 8, fill: '#000', stroke: 'none' }, 'open-pupil')" in button_block
     assert "hermes-pv-eye-ring" not in pane and "hermes-pv-eye-iris" not in pane
     assert "viewBox: '0 0 160 52'," in button_block
     assert "preserveAspectRatio: 'none'," in button_block
