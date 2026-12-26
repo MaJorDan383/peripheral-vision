@@ -1518,20 +1518,6 @@ function PeripheralVisionPane({ ctx }) {
   // Converts a pasted video URL into an embeddable player URL. Supports YouTube, Vimeo,
   // Dailymotion, direct media files (.mp4/.webm/.ogg/.mov), and any other http(s) page —
   // those embed as-is. Returns '' only for text that is not a URL at all.
-  // YouTube uses the first-party desktop embed host to get the required Referer safely.
-  const youtubeEmbedHostUrl = useCallback(async embedUrl => {
-    const origin = await window.hermesDesktop?.getEmbedHostOrigin?.()
-    if (!origin) return embedUrl
-    const parsed = new URL(embedUrl)
-    const id = parsed.pathname.split('/').filter(Boolean).pop()
-    if (!id || !/^[A-Za-z0-9_-]{11}$/.test(id)) return embedUrl
-    const wrapper = new URL(`/youtube/${encodeURIComponent(id)}`, origin)
-    for (const key of ['modestbranding', 'rel', 'start']) {
-      const value = parsed.searchParams.get(key)
-      if (value && /^\d+$/.test(value)) wrapper.searchParams.set(key, value)
-    }
-    return wrapper.toString()
-  }, [])
   const toEmbedUrl = useCallback(raw => {
     const text = String(raw || '').trim()
     if (!text) return ''
@@ -1542,23 +1528,22 @@ function PeripheralVisionPane({ ctx }) {
       return ''
     }
     const host = u.hostname.replace(/^www\./, '')
-    // YouTube uses the first-party desktop embed host (handled asynchronously by postLink).
     // Other hosts keep the authenticated plugin relay behavior.
     const relay = p =>
       `http://127.0.0.1:9119/api/plugins/peripheral-vision/video_embed?url=${encodeURIComponent(p)}`
-    // YouTube: watch / youtu.be / shorts / live / existing embed → nocookie embed
+    // YouTube: watch / youtu.be / shorts / live / existing embed → www.youtube.com/embed
     if (host === 'youtu.be') {
       const id = u.pathname.slice(1).split('/')[0]
-      return id ? `https://www.youtube-nocookie.com/embed/${id}?autoplay=1&playsinline=1&rel=0` : ''
+      return id ? `https://www.youtube.com/embed/${id}?autoplay=1&playsinline=1&rel=0` : ''
     }
     if (host.endsWith('youtube.com') || host.endsWith('youtube-nocookie.com')) {
       if (u.pathname.startsWith('/embed/')) {
-        return `https://www.youtube-nocookie.com${u.pathname}?autoplay=1&playsinline=1&rel=0`
+        return `https://www.youtube.com${u.pathname}?autoplay=1&playsinline=1&rel=0`
       }
       const id = u.searchParams.get('v') || u.pathname.split('/').filter(Boolean).pop()
       const isShorts = u.pathname.startsWith('/shorts/') || u.pathname.startsWith('/live/')
       return id && (isShorts || u.searchParams.get('v'))
-        ? `https://www.youtube-nocookie.com/embed/${id}?autoplay=1&playsinline=1&rel=0`
+        ? `https://www.youtube.com/embed/${id}?autoplay=1&playsinline=1&rel=0`
         : ''
     }
     // Vimeo: vimeo.com/123456 → player.vimeo.com/video/123456 → relay
@@ -1609,9 +1594,6 @@ function PeripheralVisionPane({ ctx }) {
       setError('paste a video link — YouTube, Vimeo, Dailymotion, a direct .mp4/.webm file, or any embeddable page')
       return
     }
-    if (/^https:\/\/www\.youtube-nocookie\.com\/embed\//.test(embed)) {
-      embed = await youtubeEmbedHostUrl(embed)
-    }
     const sourceId = `video-link-${Date.now()}`
     haptic('tap')
     setBusy(true)
@@ -1658,7 +1640,7 @@ function PeripheralVisionPane({ ctx }) {
       setBusy(false)
       refresh()
     }
-  }, [ctx, intervalMs, linkDraft, linkScreenRect, liveSessionId, pushSelection, refresh, toEmbedUrl, youtubeEmbedHostUrl])
+  }, [ctx, intervalMs, linkDraft, linkScreenRect, liveSessionId, pushSelection, refresh, toEmbedUrl])
 
   // "Attach" button: opens the native file picker, creates a blob: object URL for the chosen
   // file, and posts it through postLink with a pre-resolved URL (so toEmbedUrl is skipped —
@@ -2083,10 +2065,12 @@ function PeripheralVisionPane({ ctx }) {
             onClick: () => armTrigger(!armPick),
             className:
               'rounded border border-(--ui-stroke-secondary) px-2.5 py-1.5 text-xs text-(--ui-text-primary)',
-            children: armPick ? 'Armed' : 'Disarm'
+            // The label is the STATE, per user preference: "Armed" when armed, "Disarmed"
+            // when not; the dot mirrors it (filled = armed, hollow = disarmed).
+            children: (armPick ? '● Armed' : '○ Disarmed')
           }),
           triggerFired
-            ? jsx('span', { className: 'text-(--ui-accent)', children: '● fired' })
+            ? jsx('span', { className: 'text-(--ui-accent)', children: 'fired' })
             : null
         ]
       }),
@@ -2133,7 +2117,7 @@ function PeripheralVisionPane({ ctx }) {
             className:
               'rounded border border-(--ui-stroke-secondary) px-2.5 py-1.5 text-xs text-(--ui-text-primary) disabled:opacity-50',
             'aria-label': 'Attach a local video file',
-            children: 'Attach'
+            children: 'Video File'
           })
         ]
       }),

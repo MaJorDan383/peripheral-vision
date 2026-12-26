@@ -89,7 +89,7 @@ if (typeof gateSelectionId === 'function') {
   )
 }
 
-// A posted video link: the URL rewrite that turns a pasted YouTube URL into a nocookie embed.
+// A posted video link: the URL rewrite that turns a pasted YouTube URL into a www.youtube.com embed.
 function liftConst(name) {
   const marker = `const ${name} = `
   const start = src.indexOf(marker)
@@ -121,25 +121,25 @@ const toEmbedUrl = liftConst('toEmbedUrl')
 check('toEmbedUrl exists', typeof toEmbedUrl === 'function')
 if (typeof toEmbedUrl === 'function') {
   check(
-    'a watch URL becomes a nocookie embed that autoplays',
+    'a watch URL becomes a www.youtube.com embed that autoplays',
     toEmbedUrl('https://www.youtube.com/watch?v=dQw4w9WgXcQ') ===
-      'https://www.youtube-nocookie.com/embed/dQw4w9WgXcQ?autoplay=1&playsinline=1&rel=0',
+      'https://www.youtube.com/embed/dQw4w9WgXcQ?autoplay=1&playsinline=1&rel=0',
     String(toEmbedUrl('https://www.youtube.com/watch?v=dQw4w9WgXcQ'))
   )
   check(
     'a short youtu.be link works too',
     toEmbedUrl('https://youtu.be/dQw4w9WgXcQ?t=42') ===
-          'https://www.youtube-nocookie.com/embed/dQw4w9WgXcQ?autoplay=1&playsinline=1&rel=0'
+          'https://www.youtube.com/embed/dQw4w9WgXcQ?autoplay=1&playsinline=1&rel=0'
   )
   check(
     'a shorts link maps to its id',
     toEmbedUrl('https://www.youtube.com/shorts/abc123') ===
-          'https://www.youtube-nocookie.com/embed/abc123?autoplay=1&playsinline=1&rel=0'
+          'https://www.youtube.com/embed/abc123?autoplay=1&playsinline=1&rel=0'
   )
   check(
-    'an existing embed passes through as a nocookie embed',
+    'an existing embed passes through as a www.youtube.com embed',
     toEmbedUrl('https://www.youtube.com/embed/xyz789') ===
-          'https://www.youtube-nocookie.com/embed/xyz789?autoplay=1&playsinline=1&rel=0'
+          'https://www.youtube.com/embed/xyz789?autoplay=1&playsinline=1&rel=0'
   )
   check('a non-YouTube URL embeds as-is', toEmbedUrl('https://example.com/video') === 'https://example.com/video')
   check(
@@ -782,7 +782,7 @@ def test_the_video_link_pane_file_attach_and_status_lines() -> None:
     assert "type: 'file'" in pane
     assert "accept: 'video/*'" in pane
     # the button label
-    assert "children: 'Attach'" in pane
+    assert "children: 'Video File'" in pane
     # blob URLs play in the <video> path, not an iframe
     assert "createObjectURL" in pane
     # blob: urls are recognised by isDirectMedia (which now returns true for blob: URLs)
