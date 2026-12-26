@@ -680,6 +680,8 @@ def test_pre_tool_call_blocks_computer_use_capture_while_capture_control_is_mode
     assert cv.on_pre_tool_call("computer_use", {"action": "capture"}) is None
 
     _hand_over(state)  # Capture control = Model, default Any Source scope
+    # A running watch lets the model hold the gate: block computer_use capture.
+    _write_status(state, _status())
     blocked = cv.on_pre_tool_call("computer_use", {"action": "capture"})
     assert isinstance(blocked, dict) and blocked["action"] == "block"
     assert "peripheral_vision_snapshot" in blocked["message"]
@@ -687,12 +689,18 @@ def test_pre_tool_call_blocks_computer_use_capture_while_capture_control_is_mode
 
     # Both scopes keep computer_use capture blocked while the model holds the gate.
     _hand_over(state, scope="chosen")
+    _write_status(state, _status())
     blocked_chosen = cv.on_pre_tool_call("computer_use", {"action": "capture"})
     assert blocked_chosen and blocked_chosen["action"] == "block"
+
+    # No watch running → the gate does not apply: computer_use proceeds.
+    _write_status(state, _status(running=False))
+    assert cv.on_pre_tool_call("computer_use", {"action": "capture"}) is None
 
 
 def test_pre_tool_call_only_touches_computer_use_and_suppresses_capture_after(state: Path) -> None:
     _hand_over(state)
+    _write_status(state, _status())  # running watch → the gate applies
     assert cv.on_pre_tool_call("terminal", {"action": "capture"}) is None
     assert cv.on_pre_tool_call("peripheral_vision_snapshot", {"action": "snapshot"}) is None
     for action in ("click", "type", "key", "scroll", "drag", "focus_app"):

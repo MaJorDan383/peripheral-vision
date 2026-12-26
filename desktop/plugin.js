@@ -617,6 +617,10 @@ function SnapshotTools({ ctx }) {
   })
   const snap = useValue(SNAP_SESSION)
   const ownsSnap = Boolean(snap && snap.host === hostId)
+  // When the sidebar pane is hidden, the capture control pill is useless: with no pane
+  // open the model has no PV source scope to gate, so hide it to keep the lane clean.
+  const paneLive = useValue(PANE_LIVE)
+  const showCapturePill = paneLive
   const [snapSel, setSnapSel] = useState(null)
   const [snapBusy, setSnapBusy] = useState(false)
   const [snapError, setSnapError] = useState('')
@@ -965,11 +969,12 @@ function SnapshotTools({ ctx }) {
       // the app's Button: the composer lane paints EVERY <button> inside it with
       // high-specificity color/margin/radius rules, so a bare button plus our own important
       // rules is what keeps the capsule's geometry ours.
-      jsxs('span', {
-        className: 'hermes-pv-capture-switch',
-        role: 'group',
-        'aria-label': 'capture control — who may capture: user or model',
-        children: [
+      showCapturePill
+        ? jsxs('span', {
+            className: 'hermes-pv-capture-switch',
+            role: 'group',
+            'aria-label': 'capture control — who may capture: user or model',
+            children: [
           // Stacked "Capture" over "Control", inside the same capsule as the selector.
           jsxs('span', {
             className: 'hermes-pv-capture-label',
@@ -1038,7 +1043,8 @@ function SnapshotTools({ ctx }) {
             'pv-capture-model'
           )
         ]
-      }),
+      })
+        : null,
       // The Model capture-scope popup: a sleek confirmation dialog with the Any Source /
       // Chosen Source toggle; confirming is the only way the composer hands capture to the
       // model (and clicking Model while it is already active reopens this to change scope).
@@ -1265,6 +1271,21 @@ function PeripheralVisionPane({ ctx }) {
   // The inject-mode pick: optimistic while the POST is in flight, then /status is the
   // authority (the same value the agent half's hook reads on the next turn).
   const [injectPick, setInjectPick] = useState('')
+  // A posted video link: the pane embeds it (YouTube iframe with native controls) in the
+  // preview area and the watch grabs the iframe's screen rect — the video plays INSIDE Hermes,
+  // visible by construction, so it always paints live frames (no minimize, no occlusion).
+  const [linkDraft, setLinkDraft] = useState('')
+  const [linkUrl, setLinkUrl] = useState('')
+  const linkFrameRef = useRef(null)
+  // The hidden native file picker behind the "Attach" button; its selection becomes a blob:
+  // object URL that plays in the pane's own <video> (the isDirectMedia path), so no URL parse.
+  const fileInputRef = useRef(null)
+  // The last blob: URL created by attachFile — revoked on the next pick or unmount.
+  const blobUrlRef = useRef('')
+  // The watch trigger: plain-language condition plus state. Edge-triggered — fires once when
+  // the condition goes false→true, stays silent while true, rearms when it goes false.
+  const [triggerDraft, setTriggerDraft] = useState('')
+  const [triggerArm, setTriggerArm] = useState(false)
   // The snapshot overlay's session, opened from the composer's snapshot tools — its source is
   // what the content gate holds while the overlay is up (see gateSelectionId).
   const snap = useValue(SNAP_SESSION)
@@ -1387,6 +1408,62 @@ function PeripheralVisionPane({ ctx }) {
     await queryClient.invalidateQueries({ queryKey: [ID, 'status'] })
   }, [queryClient])
 
+  const triggerState = data.trigger || null
+  const triggerCondition = (triggerState && triggerState.condition) || ''
+  const triggerArmed = triggerState ? Boolean(triggerState.armed) : triggerArm
+  const triggerFired = triggerState ? Boolean(triggerState.fired) : false
+  const changeTrigger = useCallback(
+    async value => {
+      try {
+        const result = await ctx.rest('/trigger', { method: 'POST', body: { condition: value } })
+        if (result && result.ok === false) {
+          setError(result.error || 'could not set the trigger')
+          return
+        }
+        setTriggerDraft('')
+        await queryClient.invalidateQueries({ queryKey: [ID, 'status'] })
+      } catch (err) {
+        setError(String((err && err.message) || err))
+      }
+    },
+    [ctx, queryClient]
+  )
+  const armTrigger = useCallback(
+    async on => {
+      haptic('tap')
+      setTriggerArm(on) // optimistic; /status is the authority
+      setError('')
+      try {
+        const result = await ctx.rest('/trigger/arm', { method: 'POST', body: { armed: on } })
+        if (result && result.ok === false) {
+          setError(result.error || 'could not arm the trigger')
+          return
+        }
+        await queryClient.invalidateQueries({ queryKey: [ID, 'status'] })
+      } catch (err) {
+        setError(String((err && err.message) || err))
+      }
+    },
+    [ctx, queryClient]
+  )
+  // The pane-local toggle state settles on: pane pick > backend state > off.
+  // triggerArm stays an optimistic mirror while its POST is in flight ('' until then).
+  const armPick = triggerArm === '' ? triggerArmed : triggerArm
+  // The condition input's shown value: a pane-local draft beats the backend value,
+  // same convention as the blink-rate input above.
+  const triggerShown = triggerDraft !== '' ? triggerDraft : triggerCondition
+  const commitTrigger = () => {
+    const text = triggerDraft.trim()
+    if (text === triggerCondition) {
+      setTriggerDraft('')
+      return
+    }
+    if (!text) {
+      changeTrigger('')
+      return
+    }
+    changeTrigger(text)
+  }
   const openPicker = useCallback(() => {
     haptic('tap')
     setChosen(null) // ALWAYS a fresh decision — never reuse the last source
@@ -1437,6 +1514,197 @@ function PeripheralVisionPane({ ctx }) {
       refresh()
     }
   }, [ctx, refresh])
+
+  // Converts a pasted video URL into an embeddable player URL. Supports YouTube, Vimeo,
+  // Dailymotion, direct media files (.mp4/.webm/.ogg/.mov), and any other http(s) page —
+  // those embed as-is. Returns '' only for text that is not a URL at all.
+  // YouTube uses the first-party desktop embed host to get the required Referer safely.
+  const youtubeEmbedHostUrl = useCallback(async embedUrl => {
+    const origin = await window.hermesDesktop?.getEmbedHostOrigin?.()
+    if (!origin) return embedUrl
+    const parsed = new URL(embedUrl)
+    const id = parsed.pathname.split('/').filter(Boolean).pop()
+    if (!id || !/^[A-Za-z0-9_-]{11}$/.test(id)) return embedUrl
+    const wrapper = new URL(`/youtube/${encodeURIComponent(id)}`, origin)
+    for (const key of ['modestbranding', 'rel', 'start']) {
+      const value = parsed.searchParams.get(key)
+      if (value && /^\d+$/.test(value)) wrapper.searchParams.set(key, value)
+    }
+    return wrapper.toString()
+  }, [])
+  const toEmbedUrl = useCallback(raw => {
+    const text = String(raw || '').trim()
+    if (!text) return ''
+    let u = null
+    try {
+      u = new URL(text.startsWith('http') ? text : `https://${text}`)
+    } catch {
+      return ''
+    }
+    const host = u.hostname.replace(/^www\./, '')
+    // YouTube uses the first-party desktop embed host (handled asynchronously by postLink).
+    // Other hosts keep the authenticated plugin relay behavior.
+    const relay = p =>
+      `http://127.0.0.1:9119/api/plugins/peripheral-vision/video_embed?url=${encodeURIComponent(p)}`
+    // YouTube: watch / youtu.be / shorts / live / existing embed → nocookie embed
+    if (host === 'youtu.be') {
+      const id = u.pathname.slice(1).split('/')[0]
+      return id ? `https://www.youtube-nocookie.com/embed/${id}?autoplay=1&playsinline=1&rel=0` : ''
+    }
+    if (host.endsWith('youtube.com') || host.endsWith('youtube-nocookie.com')) {
+      if (u.pathname.startsWith('/embed/')) {
+        return `https://www.youtube-nocookie.com${u.pathname}?autoplay=1&playsinline=1&rel=0`
+      }
+      const id = u.searchParams.get('v') || u.pathname.split('/').filter(Boolean).pop()
+      const isShorts = u.pathname.startsWith('/shorts/') || u.pathname.startsWith('/live/')
+      return id && (isShorts || u.searchParams.get('v'))
+        ? `https://www.youtube-nocookie.com/embed/${id}?autoplay=1&playsinline=1&rel=0`
+        : ''
+    }
+    // Vimeo: vimeo.com/123456 → player.vimeo.com/video/123456 → relay
+    if (host === 'vimeo.com' || host.endsWith('.vimeo.com')) {
+      const id = u.pathname.split('/').filter(Boolean).pop()
+      return id && /^\d+$/.test(id) ? relay(`https://player.vimeo.com/video/${id}?autoplay=1`) : u.href
+    }
+    // Dailymotion: dailymotion.com/video/x123 → embed → relay
+    if (host === 'dailymotion.com' || host.endsWith('.dailymotion.com')) {
+      const m = u.pathname.match(/\/video\/([a-zA-Z0-9]+)/)
+      return m ? relay(`https://www.dailymotion.com/embed/video/${m[1]}?autoplay=1`) : u.href
+    }
+    // Direct media files play in a <video> element; any other page loads raw in an iframe.
+    return u.href
+    }, [])
+
+    // Direct media files play best in a <video> element rather than an <iframe>.
+    // blob: URLs (from a local file picker) and media-extension URLs both take this path.
+    const isDirectMedia = useCallback(url => {
+    if (typeof url === 'string' && url.startsWith('blob:')) return true
+    try {
+      const u = new URL(url)
+      return /\.(mp4|webm|ogg|ogv|mov|m4v)(\?|#|$)/i.test(u.pathname)
+    } catch {
+      return false
+    }
+    }, [])
+
+  // The iframe's rect in SCREEN pixels: the renderer's window origin plus the element's CSS
+  // box, scaled by the device pixel ratio (Electron maps CSS px to screen px that way).
+  const linkScreenRect = useCallback(() => {
+    const el = linkFrameRef.current
+    if (!el || !el.isConnected) return null
+    const r = el.getBoundingClientRect()
+    if (!r.width || !r.height) return null
+    const dpr = window.devicePixelRatio || 1
+    const x = Math.round((window.screenX + r.left) * dpr)
+    const y = Math.round((window.screenY + r.top) * dpr)
+    return { x, y, width: Math.round(r.width * dpr), height: Math.round(r.height * dpr) }
+  }, [])
+
+  // Post a video link (or a local-file blob URL) into the running watch.
+  // `resolvedUrl` is a pre-resolved embed URL (used by the file-attach path, which skips
+  // toEmbedUrl entirely); when omitted, toEmbedUrl(linkDraft) is called instead.
+  const postLink = useCallback(async resolvedUrl => {
+    let embed = resolvedUrl || toEmbedUrl(linkDraft)
+    if (!embed) {
+      setError('paste a video link — YouTube, Vimeo, Dailymotion, a direct .mp4/.webm file, or any embeddable page')
+      return
+    }
+    if (/^https:\/\/www\.youtube-nocookie\.com\/embed\//.test(embed)) {
+      embed = await youtubeEmbedHostUrl(embed)
+    }
+    const sourceId = `video-link-${Date.now()}`
+    haptic('tap')
+    setBusy(true)
+    setError('')
+    setLinkUrl(embed)
+    try {
+      await pushSelection(sourceId)
+      // First tick: the iframe rect is measured in the effect after it mounts; start with
+      // whatever the ref already shows (a re-post) or the pane's own box as a fallback.
+      await new Promise(resolve => setTimeout(resolve, 60))
+      const rect =
+        linkScreenRect() ||
+        (() => {
+          const dpr = window.devicePixelRatio || 1
+          const r = document.body.getBoundingClientRect()
+          return {
+            x: Math.round((window.screenX + r.left) * dpr),
+            y: Math.round((window.screenY + r.top) * dpr),
+            width: Math.round(Math.max(320, r.width * 0.8) * dpr),
+            height: Math.round(Math.max(180, r.width * 0.45) * dpr)
+          }
+        })()
+      const sessionId = liveSessionId || ''
+      const result = await ctx.rest('/start', {
+        method: 'POST',
+        body: {
+          source_id: sourceId,
+          rect,
+          label: 'Video link',
+          interval_ms: Number(intervalMs),
+          session_id: sessionId
+        }
+      })
+      if (result && result.ok === false) {
+        setError(result.error || 'could not start')
+        setLinkUrl('')
+      } else {
+        host.notify({ kind: 'info', message: 'Peripheral Vision → video link (playing in the pane)' })
+      }
+    } catch (err) {
+      setError(String((err && err.message) || err))
+      setLinkUrl('')
+    } finally {
+      setBusy(false)
+      refresh()
+    }
+  }, [ctx, intervalMs, linkDraft, linkScreenRect, liveSessionId, pushSelection, refresh, toEmbedUrl, youtubeEmbedHostUrl])
+
+  // "Attach" button: opens the native file picker, creates a blob: object URL for the chosen
+  // file, and posts it through postLink with a pre-resolved URL (so toEmbedUrl is skipped —
+  // a blob: URL has no hostname to parse). The old blob URL is revoked before a new one.
+  const attachFile = useCallback(
+    e => {
+      const file = e.target.files && e.target.files[0]
+      if (!file) return
+      // Revoke the previous object URL (if any) to avoid leaks.
+      if (blobUrlRef.current) URL.revokeObjectURL(blobUrlRef.current)
+      const objUrl = URL.createObjectURL(file)
+      blobUrlRef.current = objUrl
+      setLinkDraft(file.name) // show the filename in the input box
+      postLink(objUrl)
+    },
+    [postLink]
+  )
+
+  // Keep the watch's rect in step with the pane: window move/resize and a 2s beat while a
+  // video-link watch runs. A missed update costs one stale-tick grab at the old rect.
+  const linkWatchRunning = running && String((data.source && data.source.id) || '').startsWith('video-link')
+  useEffect(() => {
+    if (!linkWatchRunning) return undefined
+    let last = ''
+    const push = async () => {
+      const rect = linkScreenRect()
+      if (!rect) return
+      const key = `${rect.x},${rect.y},${rect.width},${rect.height}`
+      if (key === last) return
+      last = key
+      try {
+        await ctx.rest('/video_rect', { method: 'POST', body: { rect } })
+      } catch {
+        last = '' // retry on the next beat
+      }
+    }
+    push()
+    const beat = setInterval(push, 2000)
+    window.addEventListener('resize', push)
+    window.addEventListener('scroll', push, true)
+    return () => {
+      clearInterval(beat)
+      window.removeEventListener('resize', push)
+      window.removeEventListener('scroll', push, true)
+    }
+  }, [ctx, linkScreenRect, linkWatchRunning])
 
   const changeInjectMode = useCallback(
     async value => {
@@ -1789,6 +2057,87 @@ function PeripheralVisionPane({ ctx }) {
         ]
       }),
 
+      // Watch trigger: plain-language condition the engine tests against each fresh
+      // description. Edge-triggered — fires once on false→true, rearms on false.
+      jsxs('div', {
+        className: 'flex items-center gap-2 text-xs text-(--ui-text-tertiary)',
+        children: [
+          jsx('span', { children: 'Watch trigger:' }),
+          jsx('input', {
+            type: 'text',
+            className: 'hermes-pv-blink-input',
+            spellCheck: false,
+            autoComplete: 'off',
+            'aria-label': 'watch trigger condition',
+            placeholder: 'e.g. the build finished',
+            value: triggerShown,
+            onChange: e => setTriggerDraft(e.target.value),
+            onBlur: commitTrigger,
+            onKeyDown: e => {
+              if (e.key === 'Enter') { e.preventDefault(); e.currentTarget.blur() }
+              else if (e.key === 'Escape') setTriggerDraft('')
+            }
+          }),
+          jsx('button', {
+            type: 'button',
+            onClick: () => armTrigger(!armPick),
+            className:
+              'rounded border border-(--ui-stroke-secondary) px-2.5 py-1.5 text-xs text-(--ui-text-primary)',
+            children: armPick ? 'Armed' : 'Disarm'
+          }),
+          triggerFired
+            ? jsx('span', { className: 'text-(--ui-accent)', children: '● fired' })
+            : null
+        ]
+      }),
+
+      // Post a video link: pasted URL → embedded player in the preview area with its own
+      // native controls (play/pause/seek/volume/fullscreen), and the watch reads the exact
+      // screen region the player occupies — the video is watchable by the agent AND playable.
+      jsx('div', {
+        className: 'flex items-center gap-2',
+        children: [
+          jsx('input', {
+            type: 'url',
+            value: linkDraft,
+            placeholder: 'Paste any video link — YouTube, Vimeo, .mp4…',
+            onChange: e => setLinkDraft(e.target.value),
+            onKeyDown: e => {
+              if (e.key === 'Enter' && linkDraft.trim()) postLink()
+            },
+            className:
+              'min-w-0 flex-1 rounded border border-(--ui-stroke-secondary) bg-transparent px-2 py-1.5 text-xs text-(--ui-text-primary) outline-none placeholder:text-(--ui-text-quaternary) focus:border-(--ui-accent)',
+            'aria-label': 'Video link URL'
+          }),
+          jsx('button', {
+            type: 'button',
+            disabled: busy || !linkDraft.trim(),
+            onClick: postLink,
+            className:
+              'rounded border border-(--ui-stroke-secondary) px-2.5 py-1.5 text-xs text-(--ui-text-primary) disabled:opacity-50',
+            children: 'Watch'
+          }),
+          // Hidden native file picker: the "Attach" button opens it; its selection becomes a
+          // blob: object URL that plays in the pane's own <video> element (same as .mp4 links).
+          jsx('input', {
+            type: 'file',
+            accept: 'video/*',
+            ref: fileInputRef,
+            onChange: attachFile,
+            style: { display: 'none' }
+          }),
+          jsx('button', {
+            type: 'button',
+            disabled: busy,
+            onClick: () => fileInputRef.current && fileInputRef.current.click(),
+            className:
+              'rounded border border-(--ui-stroke-secondary) px-2.5 py-1.5 text-xs text-(--ui-text-primary) disabled:opacity-50',
+            'aria-label': 'Attach a local video file',
+            children: 'Attach'
+          })
+        ]
+      }),
+
       jsxs('div', {
         className:
           'hermes-pv-info rounded border border-(--ui-stroke-secondary) px-2 py-1.5 text-xs',
@@ -1840,7 +2189,36 @@ function PeripheralVisionPane({ ctx }) {
                   jsx('span', { className: 'hermes-pv-info-note', children: 'nothing watched yet' })
                 ]
               }),
-          visionRoute.source === 'auxiliary' &&
+      // The video-link player and the normal preview share one slot — directly under the
+      // "Watching" text, where the source preview normally sits.
+      linkWatchRunning && linkUrl
+        ? isDirectMedia(linkUrl)
+          ? jsx('video', {
+              ref: linkFrameRef,
+              src: linkUrl,
+              controls: true,
+              autoPlay: true,
+              title: 'Posted video link',
+              className: 'w-full rounded border border-(--ui-stroke-secondary) bg-black',
+              style: { aspectRatio: '16 / 9', border: 0 }
+            })
+          : jsx('iframe', {
+              ref: linkFrameRef,
+              src: linkUrl,
+              title: 'Posted video link',
+              allow: 'autoplay; encrypted-media; picture-in-picture; fullscreen',
+              allowFullScreen: true,
+              className: 'w-full rounded border border-(--ui-stroke-secondary) bg-black',
+              style: { aspectRatio: '16 / 9', border: 0 }
+            })
+        : shot
+          ? jsx('img', {
+              src: shot,
+              alt: 'watched display (sensitive)',
+              className: 'w-full rounded border border-(--ui-stroke-secondary)'
+            })
+          : null,
+      visionRoute.source === 'auxiliary' &&
           visionRoute.active_model &&
           visionRoute.active_supports_vision === false
             ? jsx('span', {
@@ -1854,49 +2232,42 @@ function PeripheralVisionPane({ ctx }) {
                 children: [
                   jsx('span', {
                     className: 'text-(--ui-danger)',
-                    children: `Live descriptions are paused — ${
+                    children: `Live descriptions paused — ${
                       [visionRoute.provider, visionRoute.model].filter(Boolean).join(' / ') ||
                       'the current model'
-                    } can't accept images.`
-                  }),
-                  jsx('span', {
-                    className: 'text-(--ui-text-quaternary)',
-                    children:
-                      "Watching keeps running, but nothing is sent to a model that can't see images. Switch this chat to a vision-capable model, or set one under Settings → Models → auxiliary vision: descriptions follow Hermes' auxiliary vision model when one is set, otherwise this chat's model."
+                    } can't see images.`
                   }),
                   visionData.detail
                     ? jsx('span', {
                         className: 'text-(--ui-text-quaternary)',
-                        children: `Reason: ${String(visionData.detail).slice(0, 200)}`
+                        children: String(visionData.detail).slice(0, 160)
                       })
                     : null,
                   visionCandidates.length > 0
                     ? jsx('span', {
                         className: 'text-(--ui-text-quaternary)',
-                        children: `Models that can see: ${visionCandidates
-                          .slice(0, 4)
+                        children: `Vision models available: ${visionCandidates
+                          .slice(0, 3)
                           .map(option => option.label)
                           .join(', ')}`
                       })
-                    : jsx('span', {
-                        className: 'text-(--ui-text-quaternary)',
-                        children: 'No vision-capable model in your config — add one in Settings → Models, or switch this chat to a model that can see.'
-                      })
+                    : null
                 ]
               })
             : null
         ]
       }),
 
+      // One consolidated status note: pane-local error > backend error > waiting.
+      // The old three-line stack (error / data.error / data.waiting) is collapsed so only
+      // the highest-priority message is shown at a time.
       error
         ? jsx('div', { className: 'text-xs text-(--ui-danger)', children: error })
-        : null,
-      data.error
-        ? jsx('div', { className: 'text-xs text-(--ui-text-tertiary)', children: data.error })
-        : null,
-      data.waiting
-        ? jsx('div', { className: 'text-xs text-(--ui-text-tertiary)', children: data.waiting })
-        : null,
+        : data.error
+          ? jsx('div', { className: 'text-xs text-(--ui-text-tertiary)', children: data.error })
+          : data.waiting
+            ? jsx('div', { className: 'text-xs text-(--ui-text-tertiary)', children: data.waiting })
+            : null,
 
       running
         ? jsxs('div', {
@@ -1907,14 +2278,6 @@ function PeripheralVisionPane({ ctx }) {
                 ? jsx('span', { children: `· ${data.last_seconds}s per frame` })
                 : null
             ]
-          })
-        : null,
-
-      shot
-        ? jsx('img', {
-            src: shot,
-            alt: 'watched display (sensitive)',
-            className: 'w-full rounded border border-(--ui-stroke-secondary)'
           })
         : null,
 

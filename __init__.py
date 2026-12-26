@@ -937,11 +937,19 @@ def on_pre_tool_call(tool_name: str = "", args: Any = None, **_: Any) -> Optiona
     windows). ``program`` and ``run_steps`` are left untouched because their captures are
     intrinsic to the action loop — blocking them would break UI control. Fail open on any
     internal error so this dedup nudge can never lock out the tool.
+
+    The gate only applies while a Peripheral Vision watch is actively running: with no
+    watch there is no PV snapshot to route to, and blocking computer_use would leave the
+    model without any screenshot path.
     """
     try:
         if tool_name != "computer_use":
             return None
         if not model_snapshots_enabled():
+            return None
+        # No running watch → no PV snapshot available → let computer_use proceed.
+        status = _read_status()
+        if not status or not _engine_running(status, _status_mtime()):
             return None
         payload = args if isinstance(args, dict) else {}
         action = str(payload.get("action") or "").strip().lower()

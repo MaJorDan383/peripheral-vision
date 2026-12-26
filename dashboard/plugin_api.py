@@ -51,6 +51,7 @@ from pathlib import Path
 from typing import Any, Optional
 
 from fastapi import APIRouter, Body, HTTPException, Request
+from fastapi.responses import HTMLResponse
 
 sys.path.insert(0, str(Path(__file__).parent))
 
@@ -151,6 +152,7 @@ STATUS_HEARTBEAT_MAX_AGE_S = 120.0
 # half's constants; the two processes must not import each other (see __init__.py::on_unload),
 # so the copies move together and a test guards they cannot drift apart.
 INJECT_MODE_PATH = STATE_DIR / "inject_mode"
+TRIGGER_PATH = STATE_DIR / "trigger"
 INJECT_MODE_ENV = "PV_VISION_INJECT_MODE"
 INJECT_MODES = ("on_mention", "on_change", "always")
 DEFAULT_INJECT_MODE = "on_mention"
@@ -234,8 +236,9 @@ _LAST_ROUTE: Optional[dict[str, Any]] = None  # the route that actually served t
 
 # A route that answers 400/401/403/404/405/422 — or refuses the connection outright — will not
 # work on the next tick either: the key, the permission or the model is wrong, or its endpoint is
-# down. Those move the ladder on instead of surfacing an error the user cannot act on. 429, 5xx and
-# timeouts stay transient and keep their existing retry-then-report path.
+# down. Those move the ladder on AND park for the cooldown. 429, 5xx and timeouts are transient:
+# they move the ladder on for this frame too (the rung underneath describes), but stay unparked
+# because the route may serve the very next frame.
 _ROUTE_DEAD_STATUSES = frozenset({400, 401, 403, 404, 405, 422})
 _ROUTE_DEAD_ERRORS = frozenset(
     {
@@ -321,6 +324,48 @@ def _source_from_id(source_id: str) -> Optional[dict[str, Any]]:
             return direct
         return next((w for w in list_windows() if int(w.get("hwnd") or 0) == hwnd), None)
     return None
+
+
+def _video_link_source(source_id: str, payload: dict[str, Any]) -> Optional[dict[str, Any]]:
+    """The source a posted VIDEO LINK names: a live screen rect inside the Hermes pane.
+
+    The pane embeds the video (YouTube iframe with native controls) in its preview area and
+    posts the iframe's screen rect here; the watch grabs that exact region every tick. The
+    video is IN the Hermes surface — visible by construction, so it always paints live frames
+    (no minimize, no occlusion) and the user plays/pauses/seeks it directly in the pane.
+    """
+    if not source_id.startswith("video-link"):
+        return None
+    rect = payload.get("rect") or {}
+    try:
+        x = int(rect.get("x"))
+        y = int(rect.get("y"))
+        width = int(rect.get("width"))
+        height = int(rect.get("height"))
+    except (TypeError, ValueError):
+        return {
+            "id": source_id,
+            "kind": "monitor",
+            "label": str(payload.get("label") or "Video link"),
+            "error": "rect with numeric x, y, width, height is required for a video link",
+        }
+    if width < 16 or height < 16 or width > 20000 or height > 20000:
+        return {
+            "id": source_id,
+            "kind": "monitor",
+            "label": str(payload.get("label") or "Video link"),
+            "error": "rect width/height must be 16–20000",
+        }
+    return {
+        "id": source_id,
+        "kind": "monitor",  # a screen-region grab
+        "x": x,
+        "y": y,
+        "width": width,
+        "height": height,
+        "label": str(payload.get("label") or "Video link"),
+        "video_link": True,
+    }
 
 
 def list_sources() -> dict[str, Any]:
@@ -1161,6 +1206,65 @@ def _save_inject_mode(mode: str) -> None:
         pass
 
 
+# ── Watch trigger ──────────────────────────────────────────────────────────
+# A plain-language condition the pane stores; the engine tests it against each fresh
+# description and fires (once, edge-triggered) when it goes false -> true. Persisted as
+# JSON so the agent half can read it and the pane can show fired state.
+def _trigger_state() -> dict[str, Any]:
+    try:
+        raw = TRIGGER_PATH.read_text(encoding="utf-8")
+        data = json.loads(raw)
+        if isinstance(data, dict):
+            return {
+                "condition": str(data.get("condition") or ""),
+                "armed": bool(data.get("armed")),
+                "fired": bool(data.get("fired")),
+                "last_verdict": bool(data.get("last_verdict")),
+            }
+    except (OSError, ValueError, TypeError):
+        pass
+    return {"condition": "", "armed": False, "fired": False, "last_verdict": False}
+
+
+def _save_trigger(condition: str, armed: bool, fired: bool, last_verdict: bool) -> None:
+    _write_json(TRIGGER_PATH, {
+        "condition": condition,
+        "armed": armed,
+        "fired": fired,
+        "last_verdict": last_verdict,
+    })
+
+
+def _trigger_matches(description: str, condition: str) -> bool:
+    if not condition.strip():
+        return False
+    # Case-insensitive substring match: the condition is a phrase the user expects to
+    # see in the description. A real LLM judge would be more accurate but this keeps
+    # the backend dependency-free and deterministic.
+    return condition.strip().lower() in (description or "").lower()
+
+
+# Endpoints
+@router.post("/trigger")
+async def post_trigger(payload: dict[str, Any] = Body(default={})) -> dict[str, Any]:
+    state = _trigger_state()
+    condition = str(payload.get("condition") or "").strip()
+    # Empty condition clears the trigger entirely (and disarms).
+    if not condition:
+        _save_trigger("", False, False, False)
+        return {"ok": True, "trigger": _trigger_state()}
+    _save_trigger(condition, state.get("armed", False), False, False)
+    return {"ok": True, "trigger": _trigger_state()}
+
+
+@router.post("/trigger/arm")
+async def post_trigger_arm(payload: dict[str, Any] = Body(default={})) -> dict[str, Any]:
+    state = _trigger_state()
+    armed = bool(payload.get("armed"))
+    _save_trigger(state.get("condition", ""), armed, False, state.get("last_verdict", False))
+    return {"ok": True, "trigger": _trigger_state()}
+
+
 def _model_snapshots_enabled() -> bool:
     """True while Capture control is set to Model (the composer's User/Model capsule)."""
     try:
@@ -1899,11 +2003,13 @@ def _vision_give_up(dead: list[tuple[dict[str, Any], BaseException]]) -> Excepti
 def _describe(png: bytes) -> str:
     """Describe a frame, walking the ladder until a route can see.
 
-    An unusable route (refused key, permission or model — or an endpoint that is not answering)
-    falls through **silently**: it is parked for ``_ROUTE_COOLDOWN_S`` so later frames do not pay
-    for it again, and retried once the cooldown lapses, which is how a fixed pick recovers on its
-    own. Only when nothing on the ladder can accept images does this raise, via
-    :class:`_NeedsVisionModel`, naming what blocks the user and what to do about it.
+    A failing route never costs the frame while a rung exists under it: refused keys,
+    permissions, models — an endpoint that is not answering — fall through **silently** and are
+    parked for ``_ROUTE_COOLDOWN_S`` so later frames do not pay for them again; transient
+    failures (429, 5xx, timeout) fall through without parking, because the pick may serve the
+    very next frame. Parked routes are retried once the cooldown lapses, which is how a fixed
+    pick recovers on its own. Only when nothing on the ladder can accept images does this raise,
+    via :class:`_NeedsVisionModel`, naming what blocks the user and what to do about it.
     """
     global _LAST_DESCRIBER, _LAST_ROUTE
     routes = _describe_ladder()
@@ -1930,10 +2036,13 @@ def _describe(png: bytes) -> str:
         try:
             text = _describe_with_model(png, route)
         except Exception as exc:  # noqa: BLE001 - classified here, re-raised otherwise
-            if not _route_is_dead(exc):
-                raise  # 429/5xx/timeout: transient, keep today's retry-then-report behaviour
-            if not last:
-                _route_died(route, exc)  # park it and let the next rung serve this frame
+            if last:
+                raise  # nothing underneath: keep the retry-then-report surface the user knows
+            # A rung with a rung under it never costs the frame. A dead route is parked for the
+            # cooldown so later frames skip it; a transient one (429/5xx/timeout) stays unparked
+            # because it may serve the very next frame. Either way the session model describes.
+            if _route_is_dead(exc):
+                _route_died(route, exc)
             dead.append((route, exc))
             continue
         if not text:
@@ -2261,13 +2370,17 @@ class _Engine:
     def _note_video(self, source: dict[str, Any], similarity: Optional[float]) -> None:
         """Live frames that move between ticks mean video: remember this window as video."""
         hwnd = int(source.get("hwnd") or 0)
-        if not hwnd or source.get("kind") != "window" or similarity is None:
+        is_link = str(source.get("id") or "").startswith("video-link")
+        if (not hwnd or source.get("kind") != "window") and not is_link:
+            return
+        if similarity is None:
             return
         if similarity >= _MOTION_SIMILARITY:
             return
         first = not self.video
         self.video = True
-        _VIDEO_WINDOWS[hwnd] = time.time()
+        if hwnd:
+            _VIDEO_WINDOWS[hwnd] = time.time()
         if first:
             _append_log(
                 {
@@ -2405,6 +2518,12 @@ class _Engine:
             started = time.time()
             try:
                 try:
+                    if str(source.get("id") or "").startswith("video-link"):
+                        # The pane re-posts the iframe's rect when the Hermes window moves or
+                        # resizes; the loop picks the newest rect up on the very next tick.
+                        fresh = self.monitor or {}
+                        if str(fresh.get("id") or "") == str(source.get("id") or ""):
+                            source = fresh
                     self._probe_minimized_source(source)
                     self._keep_video_in_background(source)
                     img = _grab(source)
@@ -2471,6 +2590,20 @@ class _Engine:
                 self.count += 1
                 self.last_description = description
                 self.last_at = time.time()
+                # Watch trigger: evaluate the armed condition against this fresh description.
+                # Edge-triggered — fires once on false->true, rearms when it goes false.
+                try:
+                    tstate = _trigger_state()
+                    if tstate.get("armed") and tstate.get("condition"):
+                        verdict = _trigger_matches(description, tstate["condition"])
+                        if verdict and not tstate.get("last_verdict"):
+                            _save_trigger(tstate["condition"], True, True, True)
+                        elif not verdict:
+                            _save_trigger(tstate["condition"], True, False, False)
+                        else:
+                            _save_trigger(tstate["condition"], True, tstate.get("fired", False), True)
+                except Exception:
+                    pass
                 self.last_seconds = round(self.last_at - started, 1)
                 self.last_error = ""
                 self.needs_vision = False
@@ -3198,6 +3331,7 @@ async def get_status() -> dict[str, Any]:
         **engine_status,
         "intake": _watch_intake(),
         "inject_mode": _inject_mode_state(),
+        "trigger": _trigger_state(),
         "interval": _interval_state(engine_status.get("running")),
         "model_snapshots": _model_snapshots_state(),
         "snap": True,
@@ -3256,8 +3390,10 @@ async def post_start(payload: dict[str, Any] = Body(default={})) -> dict[str, An
     # and a flaky probe answered "unknown source_id" for a webcam that was plainly there, so the pane
     # retried until the desktop app's 30s RPC timeout fired: the reported "massive lag switching to
     # the camera". Windows still need the full listing (Win32 enumeration), so that stays on a thread.
-    chosen = _source_from_id(source_id)
+    chosen = _video_link_source(source_id, payload)
     sources = None
+    if chosen is None:
+        chosen = _source_from_id(source_id)
     if chosen is None and not source_id.startswith(("camera-", "default-camera")):
         sources = await asyncio.to_thread(capture_list_sources)
         available = sources["monitors"] + sources["windows"] + sources["cameras"]
@@ -3277,6 +3413,95 @@ async def post_start(payload: dict[str, Any] = Body(default={})) -> dict[str, An
     # restarts the backend.
     status = await asyncio.to_thread(ENGINE.start, chosen, interval, threshold, session_id)
     return {"ok": True, "status": status}
+
+
+@router.post("/video_rect")
+async def post_video_rect(payload: dict[str, Any] = Body(default={})) -> dict[str, Any]:
+    """Update the screen rect a running video-link watch grabs (pane moved/resized)."""
+    source = ENGINE.monitor or {}
+    if not str(source.get("id") or "").startswith("video-link"):
+        return {"ok": False, "error": "no video-link watch is running"}
+    rect = payload.get("rect") or {}
+    try:
+        x = int(rect.get("x"))
+        y = int(rect.get("y"))
+        width = int(rect.get("width"))
+        height = int(rect.get("height"))
+    except (TypeError, ValueError):
+        return {"ok": False, "error": "rect with numeric x, y, width, height is required"}
+    if width < 16 or height < 16 or width > 20000 or height > 20000:
+        return {"ok": False, "error": "rect width/height must be 16–20000"}
+    with ENGINE._lock:
+        if str((ENGINE.monitor or {}).get("id") or "") != str(source.get("id") or ""):
+            return {"ok": False, "error": "the watch changed mid-update"}
+        ENGINE.monitor = {**source, "x": x, "y": y, "width": width, "height": height}
+    _append_log(
+        {
+            "ts": time.time(),
+            "event": "video_link_rect_moved",
+            "source": source.get("id"),
+            "x": x,
+            "y": y,
+            "width": width,
+            "height": height,
+        }
+    )
+    return {"ok": True}
+
+
+# The packaged Hermes renderer is a file:// page, which sends NO Referer — and YouTube's
+# embedded player refuses to run without one ("Video player configuration error", code
+# 153/154). No iframe attribute fixes that. The fix every Electron app ships: serve a tiny
+# wrapper page from an http origin (the plugin's own loopback routes) that frames the real
+# player, so YouTube sees Referer http://127.0.0.1:9119/ and plays.
+_VIDEO_EMBED_HOSTS = frozenset(
+    {"www.youtube-nocookie.com", "www.youtube.com", "player.vimeo.com", "www.dailymotion.com", "geo.dailymotion.com"}
+)
+
+
+def _video_embed_page(src: str) -> str:
+    """The wrapper HTML: black page, zero chrome, the player filling it, correct policy."""
+    return (
+        "<!doctype html><html><head><meta charset='utf-8'>"
+        "<meta name='referrer' content='strict-origin-when-cross-origin'>"
+        "<style>html,body{margin:0;height:100%;background:#000;overflow:hidden}"
+        "iframe{width:100%;height:100%;border:0;display:block}</style></head><body>"
+        f"<iframe src='{src}' allow='autoplay; encrypted-media; picture-in-picture; fullscreen' "
+        "allowfullscreen referrerpolicy='strict-origin-when-cross-origin'></iframe>"
+        "</body></html>"
+    )
+
+
+@router.get("/video_embed", response_class=HTMLResponse)
+async def get_video_embed(url: str = "") -> HTMLResponse:
+    """A same-origin wrapper page for a posted video player (fixes YouTube error 153/154).
+
+    The pane's iframe loads THIS page instead of the player directly: the renderer's file://
+    origin cannot send the Referer YouTube's embed requires, but this loopback page can. Only
+    known player hosts are accepted, so the route cannot be used to frame arbitrary content.
+    """
+    try:
+        u = re.match(r"^https://([^/?#]+)(/[^\x27\"<>]*)?$", (url or "").strip())
+        host = (u.group(1) or "").lower() if u else ""
+        path = u.group(2) or "" if u else ""
+    except Exception:
+        host, path = "", ""
+    if host not in _VIDEO_EMBED_HOSTS:
+        return HTMLResponse(
+            "<!doctype html><html><body style='background:#000;color:#888;"
+            "font:12px sans-serif;display:grid;place-items:center;height:100%;margin:0'>"
+            "unsupported player host</body></html>",
+            status_code=400,
+        )
+    full = f"https://{host}{path}"
+    return HTMLResponse(
+        _video_embed_page(full),
+        headers={
+            "Cache-Control": "no-store",
+            "Referrer-Policy": "strict-origin-when-cross-origin",
+            "X-Content-Type-Options": "nosniff",
+        },
+    )
 
 
 @router.post("/stop")

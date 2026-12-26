@@ -524,7 +524,7 @@ wheels = [
 
 [[package]]
 name = "peripheral-vision"
-version = "1.5.3"
+version = "2.9.10"
 source = { editable = "." }
 dependencies = [
     { name = "openai" },

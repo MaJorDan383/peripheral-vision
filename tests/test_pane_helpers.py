@@ -89,6 +89,79 @@ if (typeof gateSelectionId === 'function') {
   )
 }
 
+// A posted video link: the URL rewrite that turns a pasted YouTube URL into a nocookie embed.
+function liftConst(name) {
+  const marker = `const ${name} = `
+  const start = src.indexOf(marker)
+  if (start < 0) return null
+  let depth = 0
+  let opened = false
+  for (let i = start + marker.length; i < src.length; i++) {
+    const c = src[i]
+    if (c === '{' || c === '(') { depth++; opened = true }
+    else if (c === '}' || c === ')') { depth--; if (opened && depth === 0) {
+      // swallow the trailing `, [])` dependencies after the arrow body
+      let end = i + 1
+      while (end < src.length && src[end] !== '\n') end++
+      const expr = src.slice(start + marker.length, end).trim()
+      // `useCallback(fn, deps)` -> fn: a shim identity makes the call return the inner
+      // function without slicing — the body itself may end in `}, [])` (deps on one line).
+      const fn = vm.runInNewContext(
+        `(useCallback => (${expr}))(_ => _)`,
+        { URL, URLSearchParams },
+        { timeout: 1000 }
+      )
+      return typeof fn === 'function' ? fn : null
+    } }
+  }
+  return null
+}
+
+const toEmbedUrl = liftConst('toEmbedUrl')
+check('toEmbedUrl exists', typeof toEmbedUrl === 'function')
+if (typeof toEmbedUrl === 'function') {
+  check(
+    'a watch URL becomes a nocookie embed that autoplays',
+    toEmbedUrl('https://www.youtube.com/watch?v=dQw4w9WgXcQ') ===
+      'https://www.youtube-nocookie.com/embed/dQw4w9WgXcQ?autoplay=1&playsinline=1&rel=0',
+    String(toEmbedUrl('https://www.youtube.com/watch?v=dQw4w9WgXcQ'))
+  )
+  check(
+    'a short youtu.be link works too',
+    toEmbedUrl('https://youtu.be/dQw4w9WgXcQ?t=42') ===
+          'https://www.youtube-nocookie.com/embed/dQw4w9WgXcQ?autoplay=1&playsinline=1&rel=0'
+  )
+  check(
+    'a shorts link maps to its id',
+    toEmbedUrl('https://www.youtube.com/shorts/abc123') ===
+          'https://www.youtube-nocookie.com/embed/abc123?autoplay=1&playsinline=1&rel=0'
+  )
+  check(
+    'an existing embed passes through as a nocookie embed',
+    toEmbedUrl('https://www.youtube.com/embed/xyz789') ===
+          'https://www.youtube-nocookie.com/embed/xyz789?autoplay=1&playsinline=1&rel=0'
+  )
+  check('a non-YouTube URL embeds as-is', toEmbedUrl('https://example.com/video') === 'https://example.com/video')
+  check(
+    'a Vimeo link becomes a player embed',
+    toEmbedUrl('https://vimeo.com/123456789') ===
+      'http://127.0.0.1:9119/api/plugins/peripheral-vision/video_embed?url=' +
+      encodeURIComponent('https://player.vimeo.com/video/123456789?autoplay=1')
+  )
+  check(
+    'a Dailymotion link becomes an embed',
+    toEmbedUrl('https://www.dailymotion.com/video/x123abc') ===
+      'http://127.0.0.1:9119/api/plugins/peripheral-vision/video_embed?url=' +
+      encodeURIComponent('https://www.dailymotion.com/embed/video/x123abc?autoplay=1')
+  )
+  check('a direct .mp4 embeds as-is', toEmbedUrl('https://cdn.example.com/clip.mp4') === 'https://cdn.example.com/clip.mp4')
+  check('a direct .webm embeds as-is', toEmbedUrl('https://cdn.example.com/clip.webm') === 'https://cdn.example.com/clip.webm')
+  check('a youtu.be link without an id is refused', toEmbedUrl('https://youtu.be/') === '')
+  check('a Vimeo link without an id falls back to itself', toEmbedUrl('https://vimeo.com/') === 'https://vimeo.com/')
+  check('not a URL at all', toEmbedUrl('hello world') === '')
+  check('empty input', toEmbedUrl('') === '' && toEmbedUrl(null) === '')
+}
+
 for (const [label, ok, detail] of out) console.log((ok ? 'PASS  ' : 'FAIL  ') + label + (detail ? `   [${detail}]` : ''))
 const passed = out.filter(([, ok]) => ok).length
 console.log(`\n${passed}/${out.length} checks passed`)
@@ -315,7 +388,7 @@ def test_the_snapshot_tools_carry_capture_control() -> None:
     assert ".hermes-pv-scope-opt.is-on{" in pane
     assert ".hermes-pv-scope-opt-icon{display:inline-flex;align-items:center;justify-content:center;width:30px;height:30px" in pane
     # one capsule: label first, then divider, then the two buttons
-    assert "className: 'hermes-pv-capture-switch',\n        role: 'group'" in pane
+    assert "className: 'hermes-pv-capture-switch',\n            role: 'group'," in pane
     assert "'aria-label': 'capture control — who may capture: user or model'" in pane
     assert pane.index("className: 'hermes-pv-capture-label'") > pane.index("className: 'hermes-pv-capture-switch'")
     assert "hermes-pv-capture-divider" not in pane, "no divider after the label"
@@ -663,3 +736,74 @@ def test_the_snapshot_overlay_opens_at_once_and_seeds_its_first_frame() -> None:
     assert ": 'capturing the frame…'" in pane
     assert "if (openSeqRef.current === seq) setSnapBusy(false)" in pane
     assert "openSeqRef.current += 1" in pane
+
+
+def test_the_video_link_pane_wiring() -> None:
+    """The link feature is only real if the pane embeds, places under Capture Rate, and supports any link."""
+    pane = PANE.read_text(encoding="utf-8")
+
+    # the row sits under Capture Rate (before the info box)
+    cap = pane.index("jsx('span', { children: 'Capture Rate:' })")
+    info = pane.index("hermes-pv-info rounded border")
+    row = pane[cap:info]
+    assert "placeholder: 'Paste any video link — YouTube, Vimeo, .mp4…'" in row
+    assert "children: 'Watch'" in row
+    assert "toEmbedUrl(linkDraft)" in pane
+    # direct media play in a <video> with native controls; everything else uses an iframe
+    assert "isDirectMedia(linkUrl)" in pane
+    assert "jsx('video'" in pane and "controls: true" in pane
+    assert "ref: linkFrameRef" in pane
+    # the embed replaces the live img while a video-link watch runs
+    assert "linkWatchRunning && linkUrl" in pane
+    assert "allowFullScreen: true" in pane
+    # the start call posts the rect and a video-link id
+    assert "source_id: sourceId" in pane and "video-link-${Date.now()}" in pane
+    assert "rect," in pane
+    # the rect stays fresh: a beat + resize/scroll listeners posting /video_rect
+    assert "'/video_rect'" in pane
+    assert "setInterval(push, 2000)" in pane
+    assert "window.addEventListener('resize', push)" in pane
+    # the selection gate is published for the link source like any other pick
+    assert "await pushSelection(sourceId)" in pane
+
+
+def test_the_video_link_pane_file_attach_and_status_lines() -> None:
+    """A picked video file plays in the same player, and the status notes read as one line.
+
+    Two things: an "Attach" button opens a native file picker whose selection becomes the
+    pane's own <video> (via URL.createObjectURL, so no URL parsing is involved); and the
+    pane's status area no longer stacks three separate lines (error / data.error / data.waiting)
+    — it renders a single consolidated note.
+    """
+    pane = PANE.read_text(encoding="utf-8")
+
+    # ── file attach ──────────────────────────────────────────────────────────
+    # a hidden <input type="file"> the "Attach" button clicks
+    assert "type: 'file'" in pane
+    assert "accept: 'video/*'" in pane
+    # the button label
+    assert "children: 'Attach'" in pane
+    # blob URLs play in the <video> path, not an iframe
+    assert "createObjectURL" in pane
+    # blob: urls are recognised by isDirectMedia (which now returns true for blob: URLs)
+    assert "isDirectMedia" in pane and "blob:" in pane
+    # the hidden file input is wired to attachFile
+    assert "attachFile" in pane and "fileInputRef" in pane
+
+    # ── consolidated status line ─────────────────────────────────────────────
+    # the old three-line stack is gone: only ONE of error / data.error / data.waiting
+    # can render at a time (nested ternary, not three independent `? jsx : null` rows)
+    # the new pattern has 12 spaces before the `?` for data.waiting, vs 8 in the old layout
+    assert "data.waiting\n        ? jsx" not in pane
+    # the nested ternary chain replaces the stack
+    assert "data.waiting\n            ? jsx" in pane
+    assert "consolidated status note" in pane or "collapsed" in pane
+
+
+def test_the_video_link_pane_paused_block_trimmed() -> None:
+    """The paused-vision block is a single compact line, not four lines of text."""
+    pane = PANE.read_text(encoding="utf-8")
+    # the long "Watching keeps running, but nothing is sent..." sentence is gone
+    assert "Watching keeps running, but nothing is sent" not in pane
+    # the paused headline is kept (shorter)
+    assert "Live descriptions paused" in pane or "descriptions are paused" in pane.lower()

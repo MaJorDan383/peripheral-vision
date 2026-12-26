@@ -1,10 +1,12 @@
 """The describe ladder: an unusable route falls through, and only a blind ladder raises.
 
-The rule these pin: when the configured ``auxiliary.vision`` pick is **not available** — a refused
-key or permission, a missing model, an endpoint that is not answering — descriptions continue on
-the model the active session is already using, **silently**, whenever that model can see. The
-error exists only for the case the user has to act on: nothing on the ladder can process an image,
-and then it names both the model that blocks them and the pick that forced the question.
+The rule these pin: when the configured ``auxiliary.vision`` pick is **not working** — a refused
+key or permission, a missing model, an endpoint that is not answering, a 429/5xx blip or a
+timeout — descriptions continue on the model the active session is already using, **silently**,
+whenever that model can see. Dead routes are parked for a cooldown so later frames skip them;
+transient ones stay unparked because the pick may serve the very next frame. The error exists
+only for the case the user has to act on: nothing on the ladder can process an image, and then it
+names both the model that blocks them and the pick that forced the question.
 
 Live edges are stubbed (route resolution, endpoint lookup, config, the model call, the log), so
 this runs with no config, no keys and no network.
@@ -188,9 +190,58 @@ def test_a_refusal_keeps_the_status_the_ladder_classifies_on() -> None:
     assert not cv._route_is_dead(cv._UpstreamError(503, "busy", "om/auto/best-vision"))
 
 
-def test_a_transient_failure_is_still_reported(monkeypatch: pytest.MonkeyPatch) -> None:
-    """A 5xx or a timeout is not an unusable route: it keeps today's retry-then-report path."""
+def test_a_transient_failure_falls_through_to_the_session_model(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A 5xx or a timeout on the pick must not cost the frame while the session model can see.
+
+    Unlike a dead route, the pick is NOT parked: it may serve the very next frame, so every
+    frame pays one attempt on the pick before the session model takes over.
+    """
     monkeypatch.setattr(cv, "_route", lambda session_id="": _aux_route())
+    tried: list[str] = []
+
+    def fake(png: bytes, route: dict) -> str:
+        del png
+        tried.append(route["provider"])
+        if route["provider"] == AUX_PICK[0]:
+            raise cv._UpstreamError(503, "upstream is busy")
+        return "A chat window."
+
+    monkeypatch.setattr(cv, "_describe_with_model", fake)
+    assert cv._describe(FRAME) == "A chat window."
+    assert tried == [AUX_PICK[0], SESSION[0]], "the frame was lost to a transient pick failure"
+    assert not cv._ROUTE_DEAD, "a blip must not park the pick for the cooldown"
+
+    tried.clear()
+
+    def fake_timeout(png: bytes, route: dict) -> str:
+        del png
+        tried.append(route["provider"])
+        if route["provider"] == AUX_PICK[0]:
+            raise APITimeoutError("timed out")
+        return "A browser window."
+
+    monkeypatch.setattr(cv, "_describe_with_model", fake_timeout)
+    assert cv._describe(FRAME) == "A browser window."
+    assert tried == [AUX_PICK[0], SESSION[0]], "a timeout was classified as the end of the ladder"
+
+
+def test_a_transient_failure_on_the_last_rung_is_still_reported(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """No rung underneath: the retry-then-report surface is unchanged, frame or no frame."""
+    monkeypatch.setattr(
+        cv,
+        "_route",
+        lambda session_id="": {
+            "provider": SESSION[0],
+            "model": SESSION[1],
+            "source": "session",
+            "base_url": f"http://{SESSION[0]}/v1",
+            "supports_vision": None,
+        },
+    )
     tried: list[str] = []
 
     def fake(png: bytes, route: dict) -> str:
@@ -201,16 +252,4 @@ def test_a_transient_failure_is_still_reported(monkeypatch: pytest.MonkeyPatch) 
     monkeypatch.setattr(cv, "_describe_with_model", fake)
     with pytest.raises(cv._UpstreamError):
         cv._describe(FRAME)
-    assert tried == [AUX_PICK[0]], "a transient failure silently moved to another model"
-
-    tried.clear()
-
-    def fake_timeout(png: bytes, route: dict) -> str:
-        del png
-        tried.append(route["provider"])
-        raise APITimeoutError("timed out")
-
-    monkeypatch.setattr(cv, "_describe_with_model", fake_timeout)
-    with pytest.raises(APITimeoutError):
-        cv._describe(FRAME)
-    assert tried == [AUX_PICK[0]], "a timeout was classified as an unusable route"
+    assert tried == [SESSION[0]], "the only rung was skipped"
