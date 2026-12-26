@@ -2607,9 +2607,6 @@ class _Engine:
                         elif verdict and last:
                             # stayed true: already fired, nothing changed.
                             pass
-                        else:
-                            # verdict and not last: can't happen here (handled above).
-                            pass
                         if fired != bool(tstate.get("fired")) or last != bool(tstate.get("last_verdict")):
                             _save_trigger(tstate["condition"], True, fired, last)
                 except Exception:
