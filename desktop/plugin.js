@@ -1285,7 +1285,7 @@ function PeripheralVisionPane({ ctx }) {
   // The watch trigger: plain-language condition plus state. Edge-triggered — fires once when
   // the condition goes false→true, stays silent while true, rearms when it goes false.
   const [triggerDraft, setTriggerDraft] = useState('')
-  const [triggerArm, setTriggerArm] = useState(false)
+  const [triggerArm, setTriggerArm] = useState('')
   // The snapshot overlay's session, opened from the composer's snapshot tools — its source is
   // what the content gate holds while the overlay is up (see gateSelectionId).
   const snap = useValue(SNAP_SESSION)
@@ -1442,6 +1442,8 @@ function PeripheralVisionPane({ ctx }) {
         await queryClient.invalidateQueries({ queryKey: [ID, 'status'] })
       } catch (err) {
         setError(String((err && err.message) || err))
+      } finally {
+        setTriggerArm('')
       }
     },
     [ctx, queryClient]

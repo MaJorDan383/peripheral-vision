@@ -2596,12 +2596,22 @@ class _Engine:
                     tstate = _trigger_state()
                     if tstate.get("armed") and tstate.get("condition"):
                         verdict = _trigger_matches(description, tstate["condition"])
-                        if verdict and not tstate.get("last_verdict"):
-                            _save_trigger(tstate["condition"], True, True, True)
+                        fired = bool(tstate.get("fired"))
+                        last = bool(tstate.get("last_verdict"))
+                        if verdict and not last:
+                            # false->true: fire once.
+                            fired, last = True, True
                         elif not verdict:
-                            _save_trigger(tstate["condition"], True, False, False)
+                            # went false: re-arm so the next true edge fires again.
+                            fired, last = False, False
+                        elif verdict and last:
+                            # stayed true: already fired, nothing changed.
+                            pass
                         else:
-                            _save_trigger(tstate["condition"], True, tstate.get("fired", False), True)
+                            # verdict and not last: can't happen here (handled above).
+                            pass
+                        if fired != bool(tstate.get("fired")) or last != bool(tstate.get("last_verdict")):
+                            _save_trigger(tstate["condition"], True, fired, last)
                 except Exception:
                     pass
                 self.last_seconds = round(self.last_at - started, 1)
