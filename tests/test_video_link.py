@@ -263,3 +263,38 @@ def test_rearming_a_fired_trigger_fires_again_on_the_next_match(monkeypatch, tmp
     asyncio.run(plugin_api.post_trigger_arm({"armed": True}))
     tick("A red car stops at a crossing.")
     assert plugin_api._trigger_state()["fired"] is True, "a re-armed trigger fires while the condition holds"
+
+
+def test_starting_a_watch_clears_a_trigger_fired_in_the_previous_watch(monkeypatch, tmp_path):
+    """The notification keys off the fired edge, so a stale 'fired' left from the previous
+    watch must not mute the first match of the next watch."""
+    monkeypatch.setattr(plugin_api, "STATUS_PATH", tmp_path / "status.json")
+    monkeypatch.setattr(plugin_api, "LOG_PATH", tmp_path / "log.jsonl")
+    monkeypatch.setattr(plugin_api, "TRIGGER_PATH", tmp_path / "trigger")
+    plugin_api.TRIGGER_PATH.write_text(
+        json.dumps({"condition": "red car", "armed": True, "fired": True, "last_verdict": True}),
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(plugin_api._Engine, "_run_guarded", lambda *a, **k: None)
+    engine = plugin_api._Engine()
+    engine.start(_link_source(), 500, 85.0)
+    engine._thread.join(timeout=2)
+    assert plugin_api._trigger_state() == {
+        "condition": "red car",
+        "armed": True,
+        "fired": False,
+        "last_verdict": False,
+    }
+
+
+def test_the_trigger_firing_sends_a_notification():
+    """A firing must reach the user even when the pane is hidden: the plugin polls /status
+    on its own lifetime (not inside a component), notifies once per false->true edge, and
+    uses both documented doors — the in-app toast and the native OS notification."""
+    pane = PANE.read_text(encoding="utf-8")
+    assert "ctx.setInterval(pollTrigger, 2500)" in pane
+    assert "await ctx.rest('/status')" in pane
+    assert "if (was !== false || !fired) return" in pane
+    assert "host.notify({ kind: 'info', title, message" in pane
+    assert "ctx.os && typeof ctx.os.notify === 'function'" in pane
+    assert "watch trigger fired" in pane

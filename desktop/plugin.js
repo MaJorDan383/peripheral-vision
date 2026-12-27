@@ -2746,6 +2746,50 @@ export default {
     document.head.append(style)
     ctx.onDispose(() => style.remove())
 
+    // ── watch-trigger notification ─────────────────────────────────────────────────────
+    // The watch trigger is edge-triggered in the engine and reported through /status. Poll
+    // it on the plugin's own lifetime: the pane is unmounted when hidden and the status-bar
+    // chip is not drawn in every shell, so a component-scoped watcher would miss firings.
+    // One notification per false→true edge, through both doors the SDK documents: the
+    // in-app toast for the foreground case, and the native OS notification that the desktop
+    // shell fires only while the user is away from Hermes. The first answer only seeds the
+    // baseline — a fired flag left from before this plugin (re)loaded is not a new event.
+    let triggerFiredWas = null
+    let triggerPollBusy = false
+    const pollTrigger = async () => {
+      if (triggerPollBusy) return
+      triggerPollBusy = true
+      try {
+        const data = await ctx.rest('/status')
+        const trigger = data && data.trigger
+        if (!trigger) return
+        const fired = Boolean(trigger.fired)
+        const was = triggerFiredWas
+        triggerFiredWas = fired
+        if (was !== false || !fired) return
+        const condition = String(trigger.condition || '').trim()
+        const detail =
+          typeof data.last_description === 'string' ? data.last_description.trim() : ''
+        const title = 'Peripheral Vision — watch trigger fired'
+        const message = condition
+          ? `Found “${condition}” in the watch`
+          : 'The watch trigger condition was found'
+        host.notify({ kind: 'info', title, message, ...(detail ? { detail } : {}) })
+        try {
+          if (ctx.os && typeof ctx.os.notify === 'function') {
+            ctx.os.notify({ title, ...(detail ? { body: `${message}\n${detail}` } : { body: message }) })
+          }
+        } catch {
+          /* the in-app toast above still stands */
+        }
+      } catch {
+        /* a transient read failure is fine: the next poll asks again */
+      } finally {
+        triggerPollBusy = false
+      }
+    }
+    ctx.setInterval(pollTrigger, 2500)
+
     // ── the sidebar pane: mounted through a disposer the chip can call ──────────────────
     // ctx.register() hands back a disposer that takes the contribution out of the host's
     // pane area. On a desktop without host.dismissPane that is the one hide a plugin has,

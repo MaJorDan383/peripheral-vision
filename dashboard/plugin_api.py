@@ -1252,6 +1252,16 @@ def _save_trigger(condition: str, armed: bool, fired: bool, last_verdict: bool) 
     })
 
 
+def _reset_trigger_edge() -> None:
+    """A new watch starts a fresh edge test: a stale ``fired`` from the previous watch would
+    mute the next firing (the notification and the pane's fired tag key off that edge) while
+    the condition still holds."""
+    state = _trigger_state()
+    if not state.get("condition") and not state.get("armed"):
+        return  # never configured: do not create a trigger record
+    _save_trigger(state.get("condition", ""), bool(state.get("armed")), False, False)
+
+
 def _trigger_matches(description: str, condition: str) -> bool:
     if not condition.strip():
         return False
@@ -2332,6 +2342,7 @@ class _Engine:
             self.source_missing = False
             self.grab_method = ""
             self.started_at = time.time()
+        _reset_trigger_edge()
         self._thread = threading.Thread(
             target=self._run_guarded,
             args=(stop_event, gen, source),
