@@ -1276,6 +1276,10 @@ function PeripheralVisionPane({ ctx }) {
   // visible by construction, so it always paints live frames (no minimize, no occlusion).
   const [linkDraft, setLinkDraft] = useState('')
   const [linkUrl, setLinkUrl] = useState('')
+  // True from the moment a link is posted until the watch is actually running: the iframe
+  // mounts at once so its rect can be measured BEFORE /start — the watch must only ever get
+  // the player's own rect, never a guessed one (the page body = the rest of the Hermes window).
+  const [linkStarting, setLinkStarting] = useState(false)
   const linkFrameRef = useRef(null)
   // The hidden native file picker behind the "Attach" button; its selection becomes a blob:
   // object URL that plays in the pane's own <video> (the isDirectMedia path), so no URL parse.
@@ -1579,16 +1583,38 @@ function PeripheralVisionPane({ ctx }) {
 
   // The iframe's rect in SCREEN pixels: the renderer's window origin plus the element's CSS
   // box, scaled by the device pixel ratio (Electron maps CSS px to screen px that way).
+  // Clamped to the part that is actually inside the Hermes viewport: the watch must only ever
+  // grab video pixels, never the area outside the window (other windows behind/over it).
   const linkScreenRect = useCallback(() => {
     const el = linkFrameRef.current
     if (!el || !el.isConnected) return null
     const r = el.getBoundingClientRect()
     if (!r.width || !r.height) return null
+    const vw = window.innerWidth || document.documentElement.clientWidth || 0
+    const vh = window.innerHeight || document.documentElement.clientHeight || 0
+    const left = Math.max(0, r.left)
+    const top = Math.max(0, r.top)
+    const width = (vw ? Math.min(vw, r.right) : r.right) - left
+    const height = (vh ? Math.min(vh, r.bottom) : r.bottom) - top
+    if (width < 32 || height < 32) return null
     const dpr = window.devicePixelRatio || 1
-    const x = Math.round((window.screenX + r.left) * dpr)
-    const y = Math.round((window.screenY + r.top) * dpr)
-    return { x, y, width: Math.round(r.width * dpr), height: Math.round(r.height * dpr) }
+    const x = Math.round((window.screenX + left) * dpr)
+    const y = Math.round((window.screenY + top) * dpr)
+    return { x, y, width: Math.round(width * dpr), height: Math.round(height * dpr) }
   }, [])
+
+  // Wait for the embedded player to be in the DOM and laid out, then return its rect.
+  // There is deliberately NO fallback rect: a body-sized guess is the rest of the Hermes
+  // window (chat, panes, whatever overlaps it), and the vision must watch only the video.
+  const waitForLinkRect = useCallback(async (timeoutMs = 2000) => {
+    const deadline = Date.now() + timeoutMs
+    while (Date.now() < deadline) {
+      await new Promise(resolve => setTimeout(resolve, 40))
+      const rect = linkScreenRect()
+      if (rect) return rect
+    }
+    return null
+  }, [linkScreenRect])
 
   // Post a video link (or a local-file blob URL) into the running watch.
   // `resolvedUrl` is a pre-resolved embed URL (used by the file-attach path, which skips
@@ -1622,24 +1648,19 @@ function PeripheralVisionPane({ ctx }) {
     haptic('tap')
     setBusy(true)
     setError('')
+    setLinkStarting(true)
     setLinkUrl(embed)
     try {
       await pushSelection(sourceId)
-      // First tick: the iframe rect is measured in the effect after it mounts; start with
-      // whatever the ref already shows (a re-post) or the pane's own box as a fallback.
-      await new Promise(resolve => setTimeout(resolve, 60))
-      const rect =
-        linkScreenRect() ||
-        (() => {
-          const dpr = window.devicePixelRatio || 1
-          const r = document.body.getBoundingClientRect()
-          return {
-            x: Math.round((window.screenX + r.left) * dpr),
-            y: Math.round((window.screenY + r.top) * dpr),
-            width: Math.round(Math.max(320, r.width * 0.8) * dpr),
-            height: Math.round(Math.max(180, r.width * 0.45) * dpr)
-          }
-        })()
+      // Measure the mounted player before starting: the watch grabs exactly this rect, so
+      // starting without it would hand the vision the rest of the window instead of the video.
+      const rect = await waitForLinkRect()
+      if (!rect) {
+        setError('the video player did not appear in the pane — the watch was not started')
+        setLinkStarting(false)
+        setLinkUrl('')
+        return
+      }
       const sessionId = liveSessionId || ''
       const result = await ctx.rest('/start', {
         method: 'POST',
@@ -1653,18 +1674,20 @@ function PeripheralVisionPane({ ctx }) {
       })
       if (result && result.ok === false) {
         setError(result.error || 'could not start')
+        setLinkStarting(false)
         setLinkUrl('')
       } else {
         host.notify({ kind: 'info', message: 'Peripheral Vision → video link (playing in the pane)' })
       }
     } catch (err) {
       setError(String((err && err.message) || err))
+      setLinkStarting(false)
       setLinkUrl('')
     } finally {
       setBusy(false)
       refresh()
     }
-  }, [ctx, intervalMs, linkDraft, linkScreenRect, liveSessionId, pushSelection, refresh, toEmbedUrl])
+  }, [ctx, intervalMs, linkDraft, linkScreenRect, liveSessionId, pushSelection, refresh, toEmbedUrl, waitForLinkRect])
 
   // "Attach" button: opens the native file picker, creates a blob: object URL for the chosen
   // file, and posts it through postLink with a pre-resolved URL (so toEmbedUrl is skipped —
@@ -1686,6 +1709,11 @@ function PeripheralVisionPane({ ctx }) {
   // Keep the watch's rect in step with the pane: window move/resize and a 2s beat while a
   // video-link watch runs. A missed update costs one stale-tick grab at the old rect.
   const linkWatchRunning = running && String((data.source && data.source.id) || '').startsWith('video-link')
+  // The player mounts the moment a link is posted (linkStarting) so its rect can be measured
+  // before /start; once /status reports the link watch running, running keeps it mounted.
+  useEffect(() => {
+    if (linkWatchRunning && linkStarting) setLinkStarting(false)
+  }, [linkStarting, linkWatchRunning])
   useEffect(() => {
     if (!linkWatchRunning) return undefined
     let last = ''
@@ -2205,7 +2233,7 @@ function PeripheralVisionPane({ ctx }) {
               }),
       // The video-link player and the normal preview share one slot — directly under the
       // "Watching" text, where the source preview normally sits.
-      linkWatchRunning && linkUrl
+      (linkWatchRunning || linkStarting) && linkUrl
         ? isDirectMedia(linkUrl)
           ? jsx('video', {
               ref: linkFrameRef,

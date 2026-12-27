@@ -224,6 +224,18 @@ VISION_PROMPT = os.environ.get("PV_VISION_PROMPT") or (
     "Describe what is on this computer screen in 2-4 sentences: which apps or windows are "
     "visible, what the user appears to be doing, and any notable on-screen text."
 )
+# A posted video link plays inside an embedded player and the watch grabs that player's own
+# rect, so the frame is the video area only. The generic screen prompt ("which apps or
+# windows are visible") makes the model narrate player chrome and everything else — this one
+# keeps it on the video content itself.
+VIDEO_LINK_VISION_PROMPT = os.environ.get("PV_VIDEO_LINK_VISION_PROMPT") or (
+    "This frame is the picture area of a video playing in an embedded player. Describe only "
+    "what is happening in the video itself in 2-4 sentences: the scene, people, actions, and "
+    "any text or captions that are part of the video. Ignore the player interface (controls, "
+    "progress bar, play/pause, volume, settings, fullscreen, titles, channel names, logos, "
+    "watermarks, recommendations) and never mention other windows, apps, or anything outside "
+    "the video frame."
+)
 # Name hints only SUGGEST candidates in the picker; the capability verdict always
 # comes from Hermes' own registry so there is no second model list to rot. Keep the
 # hints narrow: broad family words ("claude", "gemini", "gpt-5") drag text-only
@@ -421,6 +433,11 @@ def _grab_method() -> str:
 def _grab_waiting() -> str:
     """Why this thread's last frame is not live, or an empty string when it is live."""
     return getattr(_GRAB_STATE, "waiting", "") or ""
+
+
+def _video_link_focus() -> bool:
+    """True while this thread is describing a posted video link's own frame."""
+    return bool(getattr(_GRAB_STATE, "video_link", False))
 
 _LOG_LOCK = threading.Lock()    # serialises log ring-buffer reads + writes so concurrent engine ticks can't corrupt log.jsonl
 _PREVIEW_LOCK = threading.Lock()
@@ -1803,6 +1820,10 @@ def _describe_with_model(png: bytes, route: dict[str, Any]) -> str:
         str(route.get("provider") or ""), base_url, str(route.get("session_id") or "")
     )
     prompt = VISION_PROMPT
+    if _video_link_focus():
+        # A posted video link: the frame is the player's own rect — describe the video, not
+        # the player chrome or anything else that happens to be on screen.
+        prompt = VIDEO_LINK_VISION_PROMPT
     if _grab_waiting():
         # The watched window is minimized: this is its frozen last frame, and the description
         # should say so rather than implying the user is looking at a live screen.
@@ -2584,7 +2605,14 @@ class _Engine:
                     self._publish()
                     self._sleep(started, stop_event)
                     continue
-                description = _describe(png)
+                _GRAB_STATE.video_link = bool(
+                    source.get("video_link")
+                    or str(source.get("id") or "").startswith("video-link")
+                )
+                try:
+                    description = _describe(png)
+                finally:
+                    _GRAB_STATE.video_link = False
                 if stale():
                     break
                 self.count += 1
