@@ -3440,6 +3440,11 @@ async def post_start(payload: dict[str, Any] = Body(default={})) -> dict[str, An
         if sources is None:
             sources = await asyncio.to_thread(capture_list_sources)
         return {"ok": False, "error": f"unknown source_id {source_id!r}", "sources": sources}
+    if chosen.get("error"):
+        # A source builder can hand back an error record instead of geometry (a video link with
+        # no usable rect). Starting anyway would give the engine a monitor source with no x/y —
+        # it would fall back to the 0,0 1920x1080 corner of the screen. Refuse here.
+        return {"ok": False, "error": str(chosen["error"])}
     if (chosen.get("kind") or "") == "camera":
         abort_camera_probe()  # free the device before the watch takes it
     session_id = str(payload.get("session_id") or payload.get("session") or "").strip()

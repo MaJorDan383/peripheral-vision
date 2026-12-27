@@ -7,6 +7,7 @@ always paints live frames (no minimize, no occlusion), and the user plays it dir
 """
 from __future__ import annotations
 
+import asyncio
 import sys
 from pathlib import Path
 
@@ -87,6 +88,27 @@ def test_a_link_watch_is_video_but_needs_no_window_ops(monkeypatch):
 # ── the vision sees the video only: no other windows, no player chrome ──────────────────────
 
 PANE = Path(__file__).parent.parent / "desktop" / "plugin.js"
+
+
+def test_start_refuses_a_link_whose_rect_is_invalid(monkeypatch):
+    """A bad rect must fail at /start too: the builder's error record was returned but the
+    caller still started the engine — a monitor source with no x/y, which grabs the 0,0
+    1920x1080 corner of the screen instead of the video."""
+    monkeypatch.setattr(plugin_api, "_selection_refusal", lambda: None)
+    started: list[object] = []
+    monkeypatch.setattr(
+        plugin_api._Engine, "start", lambda self, *a, **k: started.append(a) or {"running": True}
+    )
+
+    out = asyncio.run(
+        plugin_api.post_start(
+            {"source_id": "video-link-9", "rect": {"x": 0, "y": 0, "width": 8, "height": 400}}
+        )
+    )
+    assert out["ok"] is False and "16" in out["error"]
+    out = asyncio.run(plugin_api.post_start({"source_id": "video-link-9"}))
+    assert out["ok"] is False and "rect" in out["error"]
+    assert started == [], "the watch must never start on a link with no usable rect"
 
 
 def test_the_link_watch_never_starts_on_a_guessed_rect():
