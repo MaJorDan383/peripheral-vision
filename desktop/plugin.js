@@ -1284,7 +1284,7 @@ function PeripheralVisionPane({ ctx }) {
   const blobUrlRef = useRef('')
   // The watch trigger: plain-language condition plus state. Edge-triggered — fires once when
   // the condition goes false→true, stays silent while true, rearms when it goes false.
-  const [triggerDraft, setTriggerDraft] = useState('')
+  const [triggerDraft, setTriggerDraft] = useState(null)
   const [triggerArm, setTriggerArm] = useState('')
   // The snapshot overlay's session, opened from the composer's snapshot tools — its source is
   // what the content gate holds while the overlay is up (see gateSelectionId).
@@ -1451,13 +1451,14 @@ function PeripheralVisionPane({ ctx }) {
   // The pane-local toggle state settles on: pane pick > backend state > off.
   // triggerArm stays an optimistic mirror while its POST is in flight ('' until then).
   const armPick = triggerArm === '' ? triggerArmed : triggerArm
-  // The condition input's shown value: a pane-local draft beats the backend value,
-  // same convention as the blink-rate input above.
-  const triggerShown = triggerDraft !== '' ? triggerDraft : triggerCondition
+  // The condition input's shown value: null = not edited (show the backend value);
+  // '' = user deliberately cleared it (show empty, do NOT fall back to the old text).
+  // A non-empty string is the in-progress edit.
+  const triggerShown = triggerDraft === null ? triggerCondition : triggerDraft
   const commitTrigger = () => {
-    const text = triggerDraft.trim()
+    const text = (triggerDraft ?? triggerCondition).trim()
     if (text === triggerCondition) {
-      setTriggerDraft('')
+      setTriggerDraft(null) // reverted to the backend value
       return
     }
     if (!text) {
@@ -2049,7 +2050,9 @@ function PeripheralVisionPane({ ctx }) {
           jsx('span', { children: 'Watch trigger:' }),
           jsx('input', {
             type: 'text',
-            className: 'hermes-pv-blink-input',
+            // Wide, not the fixed 8rem blink box: the condition is free text you need to
+            // edit and clear. No min-width clamp so the field can shrink when idle.
+            className: 'min-w-[12rem] flex-1 rounded border border-(--ui-stroke-secondary) bg-(--ui-bg-secondary) px-2 py-1.5 text-xs text-(--ui-text-primary)',
             spellCheck: false,
             autoComplete: 'off',
             'aria-label': 'watch trigger condition',
@@ -2059,7 +2062,7 @@ function PeripheralVisionPane({ ctx }) {
             onBlur: commitTrigger,
             onKeyDown: e => {
               if (e.key === 'Enter') { e.preventDefault(); e.currentTarget.blur() }
-              else if (e.key === 'Escape') setTriggerDraft('')
+              else if (e.key === 'Escape') setTriggerDraft(null)
             }
           }),
           jsx('button', {
