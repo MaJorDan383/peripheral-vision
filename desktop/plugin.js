@@ -1281,6 +1281,8 @@ function PeripheralVisionPane({ ctx }) {
   // the player's own rect, never a guessed one (the page body = the rest of the Hermes window).
   const [linkStarting, setLinkStarting] = useState(false)
   const linkFrameRef = useRef(null)
+  // The player URL to bring back when a window hidden by minimize becomes visible again.
+  const linkResumeRef = useRef('')
   // The hidden native file picker behind the "Attach" button; its selection becomes a blob:
   // object URL that plays in the pane's own <video> (the isDirectMedia path), so no URL parse.
   const fileInputRef = useRef(null)
@@ -1662,6 +1664,13 @@ function PeripheralVisionPane({ ctx }) {
         setLinkUrl(previousUrl)
         return
       }
+      if (document.visibilityState === 'hidden') {
+        // The window went hidden (minimized) before the start: at the rect there is nothing on
+        // screen to grab. The visibility listener puts the same player and watch back on show.
+        linkResumeRef.current = embed
+        setLinkStarting(false)
+        return
+      }
       const sessionId = liveSessionId || ''
       const result = await ctx.rest('/start', {
         method: 'POST',
@@ -1678,6 +1687,11 @@ function PeripheralVisionPane({ ctx }) {
         setError(result.error || 'could not start')
         setLinkStarting(false)
         setLinkUrl(previousUrl)
+      } else if (document.visibilityState === 'hidden') {
+        // Hidden in the instant the start was in flight: a screen grab of the rect now sees
+        // whatever the desktop shows there, so stop at once and resume when the window returns.
+        linkResumeRef.current = embed
+        ctx.rest('/stop', { method: 'POST', body: {} }).catch(() => {})
       } else {
         host.notify({ kind: 'info', message: 'Peripheral Vision → video link (playing in the pane)' })
       }
@@ -1735,6 +1749,39 @@ function PeripheralVisionPane({ ctx }) {
         ctx.rest('/stop', { method: 'POST', body: {} }).catch(() => {})
       }
     }
+  }, [ctx])
+  // A hidden window (minimized) has no pixels on screen: the player's rect now shows whatever
+  // the desktop put there, and Chromium stops painting the hidden window. A screen grab of the
+  // rect is not the video — pause the watch while hidden (remember the player URL) and put the
+  // same player and watch back when the window returns.
+  const linkPlayerMounted = Boolean((linkWatchRunning || linkStarting) && linkPlayerUrl)
+  const linkPlayerMountedRef = useRef(false)
+  useEffect(() => {
+    linkPlayerMountedRef.current = linkPlayerMounted
+  }, [linkPlayerMounted])
+  const linkPlayerRef = useRef('')
+  useEffect(() => {
+    linkPlayerRef.current = linkPlayerUrl
+  }, [linkPlayerUrl])
+  const postLinkRef = useRef(postLink)
+  useEffect(() => {
+    postLinkRef.current = postLink
+  }, [postLink])
+  useEffect(() => {
+    const onVisibility = () => {
+      if (document.visibilityState === 'hidden') {
+        if (linkPlayerMountedRef.current) {
+          linkResumeRef.current = linkPlayerRef.current
+          ctx.rest('/stop', { method: 'POST', body: {} }).catch(() => {})
+        }
+        return
+      }
+      const resume = linkResumeRef.current
+      linkResumeRef.current = ''
+      if (resume) postLinkRef.current(resume)
+    }
+    document.addEventListener('visibilitychange', onVisibility)
+    return () => document.removeEventListener('visibilitychange', onVisibility)
   }, [ctx])
   useEffect(() => {
     if (!linkWatchRunning) return undefined

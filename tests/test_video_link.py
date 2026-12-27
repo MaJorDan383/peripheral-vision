@@ -351,3 +351,18 @@ def test_the_rect_follow_up_only_counts_a_confirmed_update():
     assert "if (inflight) return" in pane
     assert "last = result && result.ok === false ? '' : key" in pane
     assert "const beat = setInterval(push, 1000)" in pane
+
+
+def test_minimizing_the_window_pauses_the_video_link_watch_and_restores_it():
+    """The video-link source is a screen grab of the player's rect: a minimized (hidden) Hermes
+    window paints nothing there and the desktop shows at the old coordinates under the
+    video-only prompt. Hiding must stop the watch and remember the player URL; showing again
+    puts the same player — and the watch — back on the video."""
+    pane = PANE.read_text(encoding="utf-8")
+    assert "document.addEventListener('visibilitychange', onVisibility)" in pane
+    assert "document.visibilityState === 'hidden'" in pane
+    assert "linkResumeRef.current = linkPlayerRef.current" in pane
+    assert "if (resume) postLinkRef.current(resume)" in pane
+    # a start racing a minimize is refused before /start, or stopped at once after it
+    assert "The window went hidden (minimized) before the start" in pane
+    assert "Hidden in the instant the start was in flight" in pane
