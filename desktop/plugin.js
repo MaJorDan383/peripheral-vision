@@ -1521,6 +1521,8 @@ function PeripheralVisionPane({ ctx }) {
   // Converts a pasted video URL into an embeddable player URL. Supports YouTube, Vimeo,
   // Dailymotion, direct media files (.mp4/.webm/.ogg/.mov), and any other http(s) page —
   // those embed as-is. Returns '' only for text that is not a URL at all.
+  // YouTube URLs return the direct www.youtube.com/embed URL; wrapping through Hermes's
+  // dedicated embed host happens in postLink (async, needs the host origin).
   const toEmbedUrl = useCallback(raw => {
     const text = String(raw || '').trim()
     if (!text) return ''
@@ -1591,11 +1593,27 @@ function PeripheralVisionPane({ ctx }) {
   // Post a video link (or a local-file blob URL) into the running watch.
   // `resolvedUrl` is a pre-resolved embed URL (used by the file-attach path, which skips
   // toEmbedUrl entirely); when omitted, toEmbedUrl(linkDraft) is called instead.
+  // YouTube URLs need Hermes's dedicated embed host (window.hermesDesktop.getEmbedHostOrigin)
+  // so they render inside the pane instead of showing a white cross-origin iframe.
   const postLink = useCallback(async resolvedUrl => {
     let embed = resolvedUrl || toEmbedUrl(linkDraft)
     if (!embed) {
       setError('paste a video link — YouTube, Vimeo, Dailymotion, a direct .mp4/.webm file, or any embeddable page')
       return
+    }
+    // Resolve YouTube embeds through Hermes's embed host so the iframe gets a proper origin
+    // and referer (YouTube otherwise shows white inside a raw cross-origin iframe).
+    if (/^https:\/\/www\.youtube\.com\/embed\//.test(embed) && typeof window.hermesDesktop?.getEmbedHostOrigin === 'function') {
+      try {
+        const origin = await window.hermesDesktop.getEmbedHostOrigin()
+        if (origin) {
+          const u = new URL(embed)
+          const id = u.pathname.split('/').pop()
+          embed = `${origin}/youtube/${encodeURIComponent(id)}${u.search}`
+        }
+      } catch {
+        // fall back to the direct embed URL; YouTube may still play depending on CSP
+      }
     }
     const sourceId = `video-link-${Date.now()}`
     haptic('tap')
