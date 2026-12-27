@@ -1278,7 +1278,10 @@ async def post_trigger(payload: dict[str, Any] = Body(default={})) -> dict[str, 
 async def post_trigger_arm(payload: dict[str, Any] = Body(default={})) -> dict[str, Any]:
     state = _trigger_state()
     armed = bool(payload.get("armed"))
-    _save_trigger(state.get("condition", ""), armed, False, state.get("last_verdict", False))
+    # Arming starts a fresh edge test. A stale last_verdict would keep a re-armed trigger
+    # (the pane's Armed/Disarmed toggle, used to re-arm after a firing) from ever firing
+    # again while its condition is still true.
+    _save_trigger(state.get("condition", ""), armed, False, False)
     return {"ok": True, "trigger": _trigger_state()}
 
 

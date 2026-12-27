@@ -8,7 +8,10 @@ always paints live frames (no minimize, no occlusion), and the user plays it dir
 from __future__ import annotations
 
 import asyncio
+import itertools
+import json
 import sys
+import threading
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent.parent / "dashboard"))
@@ -169,3 +172,94 @@ def test_a_video_link_frame_is_described_as_video_content_only(monkeypatch):
     assert plugin_api._describe_with_model(b"png-bytes", route)
     assert seen[-1] == plugin_api.VISION_PROMPT
     assert "which apps or windows are visible" in seen[-1]
+
+
+# ── the watch trigger fires on a video-link watch too ──────────────────────────────────────
+
+
+def _video_link_tick_driver(monkeypatch, tmp_path):
+    """Run one engine tick at a time on a video-link source, with a canned description."""
+    monkeypatch.setattr(plugin_api, "STATUS_PATH", tmp_path / "status.json")
+    monkeypatch.setattr(plugin_api, "LOG_PATH", tmp_path / "log.jsonl")
+    monkeypatch.setattr(plugin_api, "TRIGGER_PATH", tmp_path / "trigger")
+    monkeypatch.setattr(plugin_api, "_watch_intake", lambda: {})
+    from PIL import Image as PILImage
+
+    engine = plugin_api._Engine()
+    engine.monitor = _link_source()
+    prompts: list[bool] = []
+    frames = itertools.count()  # alternating black/white: every tick differs (a playing video)
+
+    def tick(description: str) -> None:
+        stop = threading.Event()
+        engine._gen = 7
+        engine._rt.stop = stop
+        engine._rt.gen = 7
+        engine._rt.source = dict(engine.monitor)
+        engine._sleep = lambda started, stop_event=None: stop.set()
+        monkeypatch.setattr(
+            plugin_api,
+            "_grab",
+            lambda source: PILImage.new("RGB", (48, 27), (255 * (next(frames) % 2),) * 3),
+        )
+
+        def fake_describe(png):
+            prompts.append(bool(plugin_api._GRAB_STATE.video_link))
+            return description
+
+        monkeypatch.setattr(plugin_api, "_describe", fake_describe)
+        engine._run()
+
+    return tick, prompts
+
+
+def test_a_video_link_watch_fires_its_armed_trigger(monkeypatch, tmp_path):
+    """The Watch trigger is evaluated against the video-only description of a link watch: it
+    fires on the matching phrase, does not refire while it stays true, and re-arms on false."""
+    tick, prompts = _video_link_tick_driver(monkeypatch, tmp_path)
+    plugin_api.TRIGGER_PATH.write_text(
+        json.dumps({"condition": "red car", "armed": True, "fired": False, "last_verdict": False}),
+        encoding="utf-8",
+    )
+
+    tick("A red car drives down the road while a person watches.")
+    assert prompts == [True], "the description must come from the video-only prompt"
+    state = plugin_api._trigger_state()
+    assert state["fired"] is True and state["last_verdict"] is True
+
+    tick("A red car stops at a crossing.")
+    assert plugin_api._trigger_state()["fired"] is True, "staying true is one edge, not a repeat"
+
+    tick("A dog sits on a sofa.")
+    assert plugin_api._trigger_state()["fired"] is False, "verdict false re-arms the trigger"
+
+    tick("A red car parks by the kerb.")
+    assert plugin_api._trigger_state()["fired"] is True, "a new true edge fires again"
+
+
+def test_a_disarmed_trigger_stays_quiet_on_a_video_link_watch(monkeypatch, tmp_path):
+    tick, _ = _video_link_tick_driver(monkeypatch, tmp_path)
+    plugin_api.TRIGGER_PATH.write_text(
+        json.dumps({"condition": "red car", "armed": False, "fired": False, "last_verdict": False}),
+        encoding="utf-8",
+    )
+    tick("A red car drives down the road.")
+    assert plugin_api._trigger_state()["fired"] is False
+
+
+def test_rearming_a_fired_trigger_fires_again_on_the_next_match(monkeypatch, tmp_path):
+    """The pane's Armed/Disarmed toggle is how the user re-arms after a firing. Arming used
+    to keep the stale last_verdict, so a re-armed trigger never fired again while its
+    condition was still true."""
+    tick, _ = _video_link_tick_driver(monkeypatch, tmp_path)
+    plugin_api.TRIGGER_PATH.write_text(
+        json.dumps({"condition": "red car", "armed": True, "fired": False, "last_verdict": False}),
+        encoding="utf-8",
+    )
+    tick("A red car drives down the road.")
+    assert plugin_api._trigger_state()["fired"] is True
+
+    asyncio.run(plugin_api.post_trigger_arm({"armed": False}))
+    asyncio.run(plugin_api.post_trigger_arm({"armed": True}))
+    tick("A red car stops at a crossing.")
+    assert plugin_api._trigger_state()["fired"] is True, "a re-armed trigger fires while the condition holds"
