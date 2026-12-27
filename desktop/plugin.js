@@ -2201,6 +2201,8 @@ function PeripheralVisionPane({ ctx }) {
               title: 'Posted video link',
               allow: 'autoplay; encrypted-media; picture-in-picture; fullscreen',
               allowFullScreen: true,
+              sandbox: 'allow-same-origin allow-scripts',
+              referrerPolicy: 'no-referrer',
               className: 'w-full rounded border border-(--ui-stroke-secondary) bg-black',
               style: { aspectRatio: '16 / 9', border: 0 }
             })
