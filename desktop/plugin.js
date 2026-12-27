@@ -1596,7 +1596,10 @@ function PeripheralVisionPane({ ctx }) {
   // YouTube URLs need Hermes's dedicated embed host (window.hermesDesktop.getEmbedHostOrigin)
   // so they render inside the pane instead of showing a white cross-origin iframe.
   const postLink = useCallback(async resolvedUrl => {
-    let embed = resolvedUrl || toEmbedUrl(linkDraft)
+    // Only a real URL string is a pre-resolved embed; anything else (e.g. a React click
+    // event passed by onClick) falls back to the link input's text.
+    let embed =
+      typeof resolvedUrl === 'string' && resolvedUrl ? resolvedUrl : toEmbedUrl(linkDraft)
     if (!embed) {
       setError('paste a video link — YouTube, Vimeo, Dailymotion, a direct .mp4/.webm file, or any embeddable page')
       return
@@ -2123,7 +2126,7 @@ function PeripheralVisionPane({ ctx }) {
           jsx('button', {
             type: 'button',
             disabled: busy || !linkDraft.trim(),
-            onClick: postLink,
+            onClick: () => postLink(),
             className:
               'rounded border border-(--ui-stroke-secondary) px-2.5 py-1.5 text-xs text-(--ui-text-primary) disabled:opacity-50',
             children: 'Watch'
@@ -2217,10 +2220,12 @@ function PeripheralVisionPane({ ctx }) {
               ref: linkFrameRef,
               src: linkUrl,
               title: 'Posted video link',
-              allow: 'autoplay; encrypted-media; picture-in-picture; fullscreen',
+              allow:
+                'accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share; fullscreen',
               allowFullScreen: true,
-              sandbox: 'allow-same-origin allow-scripts',
-              referrerPolicy: 'no-referrer',
+              loading: 'lazy',
+              referrerPolicy: 'strict-origin-when-cross-origin',
+              scrolling: 'no',
               className: 'w-full rounded border border-(--ui-stroke-secondary) bg-black',
               style: { aspectRatio: '16 / 9', border: 0 }
             })
