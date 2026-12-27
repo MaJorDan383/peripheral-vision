@@ -1749,6 +1749,142 @@ def _grab_window(source: dict[str, Any]):
     raise RuntimeError(f"Cannot capture window {hwnd}")
 
 
+# ── Video-link ROI: the host window's OWN pixels, cropped to the player ────────────────
+# A posted video link plays in an iframe inside the Hermes window. Its ROI was grabbed from the
+# SCREEN at the player's screen rect — so any window lying over the player showed up in the
+# frame under the video-only prompt. The host window paints its whole window (Chromium stops
+# only when completely covered), so grabbing the window itself (PrintWindow / DWM thumbnail)
+# and cropping the player's rect out of it keeps covering windows out of the frame entirely.
+
+def _rect_overlap_cover(rect: tuple[int, int, int, int], outer: tuple[int, int, int, int]) -> float:
+    """Fraction of ``rect`` (x, y, w, h) that lies inside ``outer`` (l, t, r, b)."""
+    x, y, w, h = rect
+    if w <= 0 or h <= 0:
+        return 0.0
+    left, top, right, bottom = outer
+    ix = max(0, min(x + w, right) - max(x, left))
+    iy = max(0, min(y + h, bottom) - max(y, top))
+    return (ix * iy) / float(w * h)
+
+
+def resolve_link_host(rect: dict[str, Any]) -> int:
+    """The hwnd of the Hermes window holding a video-link player's screen rect, or 0.
+
+    The pane lives in a Hermes window and the player's rect is inside it by construction —
+    z-order is deliberately NOT consulted first: a window restored to the background (or
+    covered by the foreground app) must still be found, and the rect identifies its host
+    uniquely. Walks the window list for Hermes-app windows containing the rect (smallest such
+    window wins), and only falls back to "the window on top at the rect's centre" (for builds
+    whose process name is not Hermes) when no Hermes window contains it.
+    """
+    try:
+        x, y = int(rect.get("x")), int(rect.get("y"))
+        w, h = int(rect.get("width")), int(rect.get("height"))
+    except (TypeError, ValueError, AttributeError):
+        return 0
+    if w < 16 or h < 16:
+        return 0
+    target = (x, y, w, h)
+    best: Optional[tuple[int, int]] = None  # (window area, hwnd)
+    try:
+        for entry in list_windows():
+            hwnd = int(entry.get("hwnd") or 0)
+            ew, eh = int(entry.get("width") or 0), int(entry.get("height") or 0)
+            if not hwnd or ew <= 0 or eh <= 0:
+                continue
+            outer = (int(entry.get("x") or 0), int(entry.get("y") or 0),
+                     int(entry.get("x") or 0) + ew, int(entry.get("y") or 0) + eh)
+            if _rect_overlap_cover(target, outer) < 0.9:
+                continue
+            if "hermes" not in str(entry.get("exe") or "").lower():
+                continue
+            area = ew * eh
+            if best is None or area < best[0]:
+                best = (area, hwnd)
+        if best is not None:
+            return best[1]
+        # Fallback: the top-most root window at the rect's centre, if it wholly contains it.
+        user32 = ctypes.windll.user32
+        user32.WindowFromPoint.argtypes = [_POINT]
+        user32.WindowFromPoint.restype = ctypes.c_void_p
+        user32.GetAncestor.restype = ctypes.c_void_p
+        at_point = user32.WindowFromPoint(_POINT(x + w // 2, y + h // 2))
+        if at_point:
+            root = user32.GetAncestor(ctypes.c_void_p(at_point), 2)  # GA_ROOT
+            root_hwnd = int(root or 0)
+            root_rect = _window_rect(root_hwnd) if root_hwnd else None
+            if root_rect and _rect_overlap_cover(target, root_rect) >= 0.9:
+                return root_hwnd
+    except Exception:
+        return 0
+    return 0
+
+
+def grab_window_roi(hwnd: int, rect: dict[str, Any]):
+    """Grab a video-link player's rect out of its HOST WINDOW's own pixels (not the screen).
+
+    ``rect`` is the player's screen rectangle; the host window image (``_grab_window``:
+    PrintWindow → DWM thumbnail → screen only if on top) is cropped to that rectangle mapped
+    into the window's geometry. A covering window never enters the frame; a minimized host
+    serves its frozen last frame (identical tick after tick, so the engine's similarity gate
+    skips it) until the keep-in-background policy restores it.
+    """
+    try:
+        rx, ry = int(rect.get("x")), int(rect.get("y"))
+        rw, rh = int(rect.get("width")), int(rect.get("height"))
+        host = int(hwnd)
+    except (TypeError, ValueError) as exc:
+        raise RuntimeError("a video-link ROI needs a host hwnd and numeric x, y, width, height") from exc
+    if not host or rw < 8 or rh < 8:
+        raise RuntimeError("a video-link ROI needs a host window and a real rect")
+
+    img = _grab_window({"kind": "window", "hwnd": host})
+
+    user32 = ctypes.windll.user32
+    minimized = bool(user32.IsIconic(ctypes.c_void_p(host)))
+    geo = (_restored_rect(host) if minimized else _window_rect(host)) or _window_rect(host)
+    if not geo:
+        raise _SourceGone()
+    gl, gt, gr, gb = geo
+    gw, gh = gr - gl, gb - gt
+    if gw <= 0 or gh <= 0 or img is None or img.width <= 0 or img.height <= 0:
+        raise RuntimeError("the host window has no usable geometry")
+    sx = img.width / float(gw)
+    sy = img.height / float(gh)
+    left, top = max(gl, rx), max(gt, ry)
+    right, bottom = min(gr, rx + rw), min(gb, ry + rh)
+    if right - left < 8 or bottom - top < 8:
+        raise _SourceGone()  # the player is no longer over its host window
+    box = (
+        int(round((left - gl) * sx)),
+        int(round((top - gt) * sy)),
+        int(round((right - gl) * sx)),
+        int(round((bottom - gt) * sy)),
+    )
+    box = (max(0, box[0]), max(0, box[1]), min(img.width, box[2]), min(img.height, box[3]))
+    if box[2] - box[0] < 4 or box[3] - box[1] < 4:
+        raise _SourceGone()
+    return img.crop(box)
+
+
+def _control_hwnd(source: dict[str, Any]) -> int:
+    """The window a keep/minimize-in-background policy controls for this source.
+
+    A window source's own hwnd, or the host window a video-link source's ROI lives inside
+    (its host_hwnd). Other kinds — and a link that resolved no host — have none.
+    """
+    if not isinstance(source, dict):
+        return 0
+    try:
+        if source.get("kind") == "window":
+            return int(source.get("hwnd") or 0)
+        if source.get("video_link"):
+            return int(source.get("host_hwnd") or 0)
+    except (TypeError, ValueError):
+        return 0
+    return 0
+
+
 # ── Main grab dispatcher ────────────────────────────────────────────────────
 
 def _grab(source: dict[str, Any]):
@@ -2326,20 +2462,16 @@ class WindowsCapture:
         return _grab_window_thumbnail({"hwnd": hwnd})
 
     def is_minimized(self, source: dict) -> bool:
-        """Check if a window source is minimized."""
-        if source.get("kind") != "window":
-            return False
-        hwnd = source.get("hwnd")
-        if hwnd is None:
+        """Check if a window (or a video link's host window) source is minimized."""
+        hwnd = _control_hwnd(source)
+        if not hwnd:
             return False
         return _window_iconic(hwnd)
 
     def get_window_rect(self, source: dict) -> tuple:
         """Get window rectangle (x, y, w, h)."""
-        if source.get("kind") != "window":
-            return (0, 0, 0, 0)
-        hwnd = source.get("hwnd")
-        if hwnd is None:
+        hwnd = _control_hwnd(source)
+        if not hwnd:
             return (0, 0, 0, 0)
         rect = _window_rect(hwnd)
         if rect:
@@ -2352,15 +2484,17 @@ class WindowsCapture:
 
     def keep_window_in_background(self, source: dict) -> bool:
         """Restore a minimized window source into the background, without activation."""
-        if source.get("kind") != "window":
+        hwnd = _control_hwnd(source)
+        if not hwnd:
             return False
-        return window_to_background(int(source.get("hwnd") or 0))
+        return window_to_background(hwnd)
 
     def minimize_window_in_background(self, source: dict) -> bool:
         """Minimize a restored window source again, without activation."""
-        if source.get("kind") != "window":
+        hwnd = _control_hwnd(source)
+        if not hwnd:
             return False
-        return window_to_minimized(int(source.get("hwnd") or 0))
+        return window_to_minimized(hwnd)
 
     def cleanup(self) -> None:
         """Release any held resources."""

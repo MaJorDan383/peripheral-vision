@@ -378,3 +378,120 @@ def test_a_failed_peek_restores_the_window_and_falls_back(monkeypatch):
     monkeypatch.setattr(cw, "_grab", lambda source: _content())
     img = cw.grab_covered({"hwnd": 24, "kind": "window"})
     assert _brightness(img) > 50, "the plain grab is the fallback"
+
+
+# ── video-link ROI: the host window's OWN pixels, cropped to the player ─────────────────────
+
+
+def _roi_frame(width: int = 400, height: int = 300, size=None) -> Image.Image:
+    """A synthetic host-window frame: dark everywhere, a bright 'player' block at (100..300, 100..200)."""
+    img = Image.new("RGB", size or (width, height), (10, 20, 30))
+    sx = img.width / width
+    sy = img.height / height
+    for x in range(int(100 * sx), int(300 * sx)):
+        for y in range(int(100 * sy), int(200 * sy)):
+            img.putpixel((x, y), (200, 50, 90))
+    return img
+
+
+def test_a_window_roi_is_cropped_from_the_host_windows_own_pixels(windows_env, screen_grab, monkeypatch):
+    """The player's ROI is cut out of the HOST window's frame, never grabbed off the screen:
+    a window lying over the player can then never appear under the video-only prompt."""
+    asked: list[dict] = []
+    monkeypatch.setattr(
+        cw, "_grab_window", lambda source: asked.append(source) or _roi_frame()
+    )
+    monkeypatch.setattr(cw, "_window_rect", lambda hwnd: (1000, 500, 1400, 800))
+
+    roi = cw.grab_window_roi(77, {"x": 1050, "y": 600, "width": 200, "height": 100})
+
+    assert asked == [{"kind": "window", "hwnd": 77}]
+    assert screen_grab == [], "the screen is never consulted for a hosted link"
+    assert roi.size == (200, 100)
+    # the ROI spans pixels 50..250 horizontally: its left edge lies on the dark surround and
+    # its right edge inside the bright block — proving the crop is offset into the window image
+    assert roi.getpixel((0, 0)) == (10, 20, 30)
+    assert roi.getpixel((199, 99)) == (200, 50, 90)
+
+
+def test_a_window_roi_maps_a_downscaled_thumbnail_back_to_screen_coords(windows_env, monkeypatch):
+    """The thumbnail capture is capped in size; the ROI must be mapped through the same scale."""
+    monkeypatch.setattr(
+        cw, "_grab_window", lambda source: _roi_frame(400, 300, size=(200, 150))
+    )
+    monkeypatch.setattr(cw, "_window_rect", lambda hwnd: (1000, 500, 1400, 800))
+
+    roi = cw.grab_window_roi(77, {"x": 1100, "y": 600, "width": 200, "height": 100})
+
+    assert roi.size == (100, 50), "half-scale window image → half-scale ROI"
+    assert roi.getpixel((0, 0)) == (200, 50, 90)
+
+
+def test_a_window_roi_uses_the_restored_geometry_of_a_minimized_host(windows_env, monkeypatch):
+    """A minimized host serves its frozen last frame; its geometry is the restored rect."""
+    windows_env.is_iconic = True
+    monkeypatch.setattr(cw, "_grab_window", lambda source: _roi_frame())
+    monkeypatch.setattr(cw, "_window_rect", lambda hwnd: None)
+    monkeypatch.setattr(cw, "_restored_rect", lambda hwnd: (1000, 500, 1400, 800))
+
+    roi = cw.grab_window_roi(77, {"x": 1100, "y": 600, "width": 200, "height": 100})
+
+    assert roi.size == (200, 100) and roi.getpixel((50, 50)) == (200, 50, 90)
+
+
+def test_a_window_roi_off_its_host_window_is_refused(windows_env, monkeypatch):
+    """The player moved out of the host window: refuse rather than crop a wrong region."""
+    monkeypatch.setattr(cw, "_grab_window", lambda source: _roi_frame())
+    monkeypatch.setattr(cw, "_window_rect", lambda hwnd: (1000, 500, 1400, 800))
+
+    with pytest.raises(cw._SourceGone):
+        cw.grab_window_roi(77, {"x": 2000, "y": 900, "width": 200, "height": 100})
+
+
+def _fake_windows(monkeypatch, entries, *, top=0, top_rect=None):
+    monkeypatch.setattr(cw, "list_windows", lambda limit=150: entries)
+    monkeypatch.setattr(cw, "_window_rect", lambda hwnd: top_rect)
+    user32 = SimpleNamespace(
+        WindowFromPoint=lambda pt: top or 0,
+        GetAncestor=lambda handle, flag: top or 0,
+    )
+    monkeypatch.setattr(
+        ctypes,
+        "windll",
+        SimpleNamespace(user32=user32, gdi32=SimpleNamespace(), kernel32=SimpleNamespace()),
+        raising=False,
+    )
+
+
+def test_resolve_link_host_finds_the_hermes_window_holding_the_player(monkeypatch):
+    entries = [
+        {"hwnd": 11, "x": 0, "y": 0, "width": 3840, "height": 2160, "exe": "chrome.exe"},
+        {"hwnd": 22, "x": 0, "y": 0, "width": 3840, "height": 2069, "exe": "Hermes Agent.exe"},
+    ]
+    _fake_windows(monkeypatch, entries)
+
+    assert cw.resolve_link_host({"x": 1200, "y": 300, "width": 960, "height": 540}) == 22
+
+
+def test_resolve_link_host_prefers_the_smallest_hermes_window_containing_the_rect(monkeypatch):
+    entries = [
+        {"hwnd": 22, "x": 0, "y": 0, "width": 3840, "height": 2069, "exe": "Hermes Agent.exe"},
+        {"hwnd": 33, "x": 1000, "y": 200, "width": 1800, "height": 900, "exe": "Hermes Agent.exe"},
+    ]
+    _fake_windows(monkeypatch, entries)
+
+    assert cw.resolve_link_host({"x": 1200, "y": 300, "width": 960, "height": 540}) == 33
+
+
+def test_resolve_link_host_ignores_a_mere_overlap_and_falls_back_to_the_top_window(monkeypatch):
+    """A window that only partly overlaps the rect is not the host (90% cover required); the
+    fallback is the top-most root window at the rect's centre, only when it contains the rect."""
+    entries = [
+        {"hwnd": 44, "x": 0, "y": 0, "width": 1300, "height": 400, "exe": "Hermes Agent.exe"},
+    ]
+    _fake_windows(monkeypatch, entries, top=55, top_rect=(0, 0, 3840, 2160))
+
+    assert cw.resolve_link_host({"x": 1200, "y": 300, "width": 960, "height": 540}) == 55
+
+    _fake_windows(monkeypatch, entries, top=55, top_rect=(0, 0, 1500, 700))
+    assert cw.resolve_link_host({"x": 1200, "y": 300, "width": 960, "height": 540}) == 0

@@ -40,9 +40,11 @@ def _clean_video_state(monkeypatch: pytest.MonkeyPatch):
     ) if False else None
     plugin_api._KEPT_BACKGROUND.clear()
     plugin_api._VIDEO_WINDOWS.clear()
+    plugin_api._LINK_HOSTS_KEPT.clear()
     yield
     plugin_api._KEPT_BACKGROUND.clear()
     plugin_api._VIDEO_WINDOWS.clear()
+    plugin_api._LINK_HOSTS_KEPT.clear()
 
 
 class _FakeUser32:

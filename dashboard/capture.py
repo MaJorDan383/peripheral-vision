@@ -177,6 +177,35 @@ def grab_window_thumbnail(hwnd: int):
     raise CaptureError("thumbnail capture not supported on this backend")
 
 
+def grab_window_roi(hwnd: int, rect: dict):
+    """A screen rect cropped out of its HOST WINDOW's own pixels (video-link ROI).
+
+    Windows: capture_windows.grab_window_roi — the host window is captured directly
+    (PrintWindow / DWM thumbnail) and the pixel rect is cropped from it, so windows covering
+    the host never appear in the frame. Not available on other backends.
+    """
+    be = _backend()
+    fn = getattr(be, "grab_window_roi", None)
+    if fn is not None:
+        return fn(int(hwnd), rect)
+    raise CaptureError("window ROI capture not supported on this backend")
+
+
+def resolve_link_host(rect: dict) -> int:
+    """The hwnd of the app window that contains a video-link player's screen rect, or 0.
+
+    Windows: capture_windows.resolve_link_host. 0 on other backends.
+    """
+    be = _backend()
+    fn = getattr(be, "resolve_link_host", None)
+    if fn is None:
+        return 0
+    try:
+        return int(fn(rect) or 0)
+    except Exception:
+        return 0
+
+
 
 
 def camera_open() -> bool:

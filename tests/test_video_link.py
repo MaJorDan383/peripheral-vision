@@ -1,9 +1,10 @@
 """A posted VIDEO LINK plays in the pane's preview area and the watch grabs its rect.
 
 The pane embeds the URL (a YouTube iframe with native controls) in its preview area and posts
-the iframe's screen rect; the watch source is that rect — a monitor grab of the exact region
-the player occupies. The video lives inside the Hermes surface, visible by construction: it
-always paints live frames (no minimize, no occlusion), and the user plays it directly.
+the iframe's screen rect; the watch source is that rect, cropped out of the HOST window's own
+pixels (the Hermes window holding the player), so a window lying over the player never enters
+the frame. A minimized host is restored into the background without activation so the watch
+keeps running through a minimize; the user plays the video directly in the pane.
 """
 from __future__ import annotations
 
@@ -14,12 +15,28 @@ import sys
 import threading
 from pathlib import Path
 
+import pytest
+
 sys.path.insert(0, str(Path(__file__).parent.parent / "dashboard"))
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
 import plugin_api  # noqa: E402
 
 RECT = {"x": 1200, "y": 300, "width": 960, "height": 540}
+
+
+@pytest.fixture(autouse=True)
+def _no_host_window(monkeypatch: pytest.MonkeyPatch):
+    """Deterministic default: the link builder resolves no host window (what a non-Windows
+    backend answers). Host-path tests install their own resolver."""
+    monkeypatch.setattr(plugin_api, "capture_resolve_link_host", lambda rect: 0)
+    plugin_api._KEPT_BACKGROUND.clear()
+    plugin_api._VIDEO_WINDOWS.clear()
+    plugin_api._LINK_HOSTS_KEPT.clear()
+    yield
+    plugin_api._KEPT_BACKGROUND.clear()
+    plugin_api._VIDEO_WINDOWS.clear()
+    plugin_api._LINK_HOSTS_KEPT.clear()
 
 
 def _link_source(**overrides):
@@ -86,6 +103,38 @@ def test_a_link_watch_is_video_but_needs_no_window_ops(monkeypatch):
     engine._note_video(_link_source(), 42.0)
     assert engine.video is True
     assert plugin_api._VIDEO_WINDOWS == {}
+
+
+def test_a_link_source_resolves_the_host_window_that_holds_its_player(monkeypatch):
+    """The posted rect lies inside the Hermes window that shows the player: the builder records
+    that window as ``host_hwnd`` so the grab can come from the window's own pixels."""
+    monkeypatch.setattr(plugin_api, "capture_resolve_link_host", lambda rect: 4242)
+    src = _link_source()
+    assert src["host_hwnd"] == 4242
+    assert (src["x"], src["y"], src["width"], src["height"]) == (
+        RECT["x"], RECT["y"], RECT["width"], RECT["height"]
+    ), "the ROI rect itself is unchanged"
+    monkeypatch.setattr(plugin_api, "capture_resolve_link_host", lambda rect: 0)
+    assert "host_hwnd" not in _link_source(), "no host resolved: the source stays a screen grab"
+
+
+def test_a_hosted_link_grab_is_cropped_from_its_host_window_not_the_screen(monkeypatch):
+    """With a host window the frame comes from capture_grab_window_roi(host, roi) — a window
+    lying over the player can never enter it. The plain screen grab is never called."""
+    calls: list[tuple] = []
+    monkeypatch.setattr(
+        plugin_api,
+        "capture_grab_window_roi",
+        lambda hwnd, rect: calls.append((hwnd, dict(rect))) or "ROI-FRAME",
+    )
+    monkeypatch.setattr(plugin_api, "capture_grab", lambda s: pytest.fail("screen grab used"))
+    monkeypatch.setattr(
+        plugin_api, "capture_grab_covered", lambda s: pytest.fail("screen grab used")
+    )
+    source = {**_link_source(), "host_hwnd": 4242}
+    assert plugin_api._grab(source) == "ROI-FRAME"
+    assert calls[0][0] == 4242
+    assert calls[0][1]["x"] == RECT["x"] and calls[0][1]["width"] == RECT["width"]
 
 
 # ── the vision sees the video only: no other windows, no player chrome ──────────────────────
@@ -353,16 +402,59 @@ def test_the_rect_follow_up_only_counts_a_confirmed_update():
     assert "const beat = setInterval(push, 1000)" in pane
 
 
-def test_minimizing_the_window_pauses_the_video_link_watch_and_restores_it():
-    """The video-link source is a screen grab of the player's rect: a minimized (hidden) Hermes
-    window paints nothing there and the desktop shows at the old coordinates under the
-    video-only prompt. Hiding must stop the watch and remember the player URL; showing again
-    puts the same player — and the watch — back on the video."""
+def test_minimizing_a_hosted_link_watch_keeps_it_running_and_restores_the_host(monkeypatch):
+    """A hosted video-link watch is cropped from its HOST window's own pixels, so a minimized
+    Hermes window is handled by the engine's keep-in-background policy instead of pausing:
+    the minimized host is restored into the background (no activation) and the watch goes on.
+    Ending the watch leaves the restored Hermes window alone — it is never minimized under the
+    user."""
+    logs: list[dict] = []
+    monkeypatch.setattr(plugin_api, "_append_log", logs.append)
+    from PIL import Image as PILImage
+
+    source = {**_link_source(), "host_hwnd": 4242}
+    engine = plugin_api._Engine()
+    iconic = {"v": True}
+    monkeypatch.setattr(plugin_api, "capture_window_iconic", lambda hwnd: iconic["v"])
+    kept: list[dict] = []
+    monkeypatch.setattr(
+        plugin_api, "capture_keep_window_in_background", lambda s: kept.append(s) or True
+    )
+    minimized: list[dict] = []
+    monkeypatch.setattr(
+        plugin_api,
+        "capture_minimize_window_in_background",
+        lambda s: minimized.append(s) or True,
+    )
+    monkeypatch.setattr(plugin_api.time, "sleep", lambda s: None)
+    frames = iter([PILImage.new("RGB", (8, 8), (90,) * 3), PILImage.new("RGB", (8, 8), (10,) * 3)])
+    monkeypatch.setattr(plugin_api, "_grab", lambda s: next(frames))
+
+    engine._probe_minimized_source(source)  # minimized at the first tick
+    assert engine.video is True, "moving frames in the host window: the link is playing video"
+    assert kept and kept[0]["host_hwnd"] == 4242, "the HOST window is what gets restored"
+    assert 4242 in plugin_api._KEPT_BACKGROUND and 4242 in plugin_api._LINK_HOSTS_KEPT
+    assert minimized == [], "a playing video keeps the host restored"
+
+    engine._keep_video_in_background(source)  # the user minimizes Hermes again
+    assert len(kept) == 2 and minimized == [], "restored again, never paused"
+
+    plugin_api._release_kept_background(None)  # the watch ends
+    assert minimized == [], "the restored Hermes window is left restored, never minimized"
+    assert plugin_api._KEPT_BACKGROUND == set() and plugin_api._LINK_HOSTS_KEPT == set()
+
+
+def test_ending_an_unhosted_link_watch_still_pauses_on_hide():
+    """A link watch that resolved NO host window stays a screen grab of the rect: hiding the
+    window would show the desktop there under the video-only prompt. Only that case pauses
+    on hide; a hosted link is kept running by the engine instead."""
     pane = PANE.read_text(encoding="utf-8")
     assert "document.addEventListener('visibilitychange', onVisibility)" in pane
-    assert "document.visibilityState === 'hidden'" in pane
+    assert "if (linkPlayerMountedRef.current && !linkHasHostRef.current)" in pane
+    assert "Boolean(linkWatchRunning && data.source && data.source.host_hwnd)" in pane
     assert "linkResumeRef.current = linkPlayerRef.current" in pane
     assert "if (resume) postLinkRef.current(resume)" in pane
-    # a start racing a minimize is refused before /start, or stopped at once after it
-    assert "The window went hidden (minimized) before the start" in pane
-    assert "Hidden in the instant the start was in flight" in pane
+    # a start while hidden is not refused up front: /start resolves the host window itself,
+    # and only a hidden start that resolved no host is stopped and resumed on show
+    assert "The window went hidden (minimized) before the start" not in pane
+    assert "result.status.monitor.host_hwnd" in pane

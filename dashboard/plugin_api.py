@@ -98,6 +98,7 @@ from capture import (
     get_window_rect as capture_get_window_rect,
     grab as capture_grab,
     grab_covered as capture_grab_covered,
+    grab_window_roi as capture_grab_window_roi,
     grab_window_thumbnail as capture_grab_window_thumbnail,
     keep_window_in_background as capture_keep_window_in_background,
     list_cameras as capture_list_cameras,
@@ -109,6 +110,7 @@ from capture import (
     probe_cameras_now as capture_probe_cameras_now,
     release_camera as capture_release_camera,
     release_camera_if_preview as capture_release_if_preview,
+    resolve_link_host as capture_resolve_link_host,
     window_exe as capture_window_exe,
     window_iconic as capture_window_iconic,
     window_source as capture_window_source,
@@ -360,12 +362,16 @@ def _link_rect_from_payload(payload: dict[str, Any]) -> tuple[Optional[dict[str,
 
 
 def _video_link_source(source_id: str, payload: dict[str, Any]) -> Optional[dict[str, Any]]:
-    """The source a posted VIDEO LINK names: a live screen rect inside the Hermes pane.
+    """The source a posted VIDEO LINK names: a live rect inside the Hermes pane.
 
     The pane embeds the video (YouTube iframe with native controls) in its preview area and
-    posts the iframe's screen rect here; the watch grabs that exact region every tick. The
-    video is IN the Hermes surface — visible by construction, so it always paints live frames
-    (no minimize, no occlusion) and the user plays/pauses/seeks it directly in the pane.
+    posts the iframe's screen rect here; the watch grabs that exact region every tick. The ROI
+    is cropped out of the HOST window's OWN pixels (``host_hwnd`` — the Hermes window that
+    contains the rect, resolved here; see capture_windows.grab_window_roi), so a window lying
+    over the player never enters the frame and the video-only prompt can never describe another
+    app. A host window that is minimized is restored into the background without activation by
+    the engine's keep-in-background policy — the watch keeps running. When no host window can
+    be found (non-Windows backends) the source stays a plain screen-rect grab.
 
     ``link`` (the embed URL the iframe loads) rides along so /status can hand it back: a pane
     that remounts (or the renderer reloading) re-mounts the SAME player where the running
@@ -396,6 +402,12 @@ def _video_link_source(source_id: str, payload: dict[str, Any]) -> Optional[dict
         # pane falls back to its preview until the user attaches/plays again).
         if link.startswith(("http://", "https://")) and len(link) <= 2048:
             source["link"] = link
+    try:
+        host = int(capture_resolve_link_host(source) or 0)
+    except Exception:
+        host = 0
+    if host:
+        source["host_hwnd"] = host
     return source
 
 
@@ -536,7 +548,13 @@ def _grab(source: dict[str, Any]):
     its cadence would flash a background window over the user's work every tick.
     """
     _GRAB_STATE.waiting = ""  # only the backend's window path can report a non-live frame
-    img = capture_grab_covered(source) if source.get("still") else capture_grab(source)
+    host = int(source.get("host_hwnd") or 0) if source.get("video_link") else 0
+    if host:
+        # Video link: crop the player's rect from its HOST window's own pixels — a window
+        # covering the player never enters the frame (see capture_windows.grab_window_roi).
+        img = capture_grab_window_roi(host, source)
+    else:
+        img = capture_grab_covered(source) if source.get("still") else capture_grab(source)
     _remember_frame(source, img)
     return img
 
@@ -2176,6 +2194,29 @@ def _append_log(entry: dict[str, Any]) -> None:
 # non-video source, or stopping. Every call is no-activate: foreground/focus never change.
 _VIDEO_WINDOWS: dict[int, float] = {}  # window hwnd -> when its live frames last moved
 _KEPT_BACKGROUND: set[int] = set()  # windows restored to the background to keep video alive
+# Host windows (the Hermes window) restored into the background for a VIDEO LINK watch. They
+# are never re-minimized on release: that would minimize the app out from under the user when
+# the watch ends; they are simply left restored.
+_LINK_HOSTS_KEPT: set[int] = set()
+
+
+def _watch_window_hwnd(source: Optional[dict[str, Any]]) -> int:
+    """The real window a window-control policy acts on for this source.
+
+    A window source's own ``hwnd``, or the HOST window (the Hermes window) a video-link
+    source's ROI lives inside (``host_hwnd``). Other kinds — and a link that resolved no
+    host — have none.
+    """
+    if not isinstance(source, dict):
+        return 0
+    try:
+        if source.get("kind") == "window":
+            return int(source.get("hwnd") or 0)
+        if source.get("video_link"):
+            return int(source.get("host_hwnd") or 0)
+    except (TypeError, ValueError):
+        return 0
+    return 0
 
 
 def _release_kept_background(next_source: Optional[dict[str, Any]] = None) -> None:
@@ -2187,12 +2228,19 @@ def _release_kept_background(next_source: Optional[dict[str, Any]] = None) -> No
     """
     if not _KEPT_BACKGROUND:
         return
-    next_hwnd = 0
-    if next_source and next_source.get("kind") == "window":
-        next_hwnd = int(next_source.get("hwnd") or 0)
+    next_hwnd = _watch_window_hwnd(next_source)
     next_video = bool(next_hwnd and next_hwnd in _VIDEO_WINDOWS)
     for hwnd in list(_KEPT_BACKGROUND):
         if hwnd == next_hwnd or next_video:
+            continue
+        if hwnd in _LINK_HOSTS_KEPT:
+            # Restored for a video link: leave the host app restored (never minimize Hermes
+            # under the user when the watch ends).
+            _KEPT_BACKGROUND.discard(hwnd)
+            _LINK_HOSTS_KEPT.discard(hwnd)
+            _append_log(
+                {"ts": time.time(), "event": "video_link_host_left_restored", "hwnd": hwnd}
+            )
             continue
         try:
             ok = bool(capture_minimize_window_in_background({"kind": "window", "hwnd": hwnd}))
@@ -2423,7 +2471,7 @@ class _Engine:
     # -- video windows ----------------------------------------------------
     def _note_video(self, source: dict[str, Any], similarity: Optional[float]) -> None:
         """Live frames that move between ticks mean video: remember this window as video."""
-        hwnd = int(source.get("hwnd") or 0)
+        hwnd = _watch_window_hwnd(source)
         is_link = str(source.get("id") or "").startswith("video-link")
         if (not hwnd or source.get("kind") != "window") and not is_link:
             return
@@ -2457,8 +2505,8 @@ class _Engine:
         """
         if self._video_probed or self.video:
             return
-        hwnd = int(source.get("hwnd") or 0)
-        if not hwnd or source.get("kind") != "window":
+        hwnd = _watch_window_hwnd(source)
+        if not hwnd or (source.get("kind") != "window" and not source.get("video_link")):
             return
         self._video_probed = True
         restored = False
@@ -2491,6 +2539,8 @@ class _Engine:
                 self.video = True
                 _VIDEO_WINDOWS[hwnd] = time.time()
                 _KEPT_BACKGROUND.add(hwnd)
+                if source.get("video_link"):
+                    _LINK_HOSTS_KEPT.add(hwnd)
                 _append_log(
                     {
                         "ts": time.time(),
@@ -2526,8 +2576,8 @@ class _Engine:
         keeps painting live frames while it is at least partly on screen. It is minimized again
         only when the watch leaves it for a non-video source or stops (_release_kept_background).
         """
-        hwnd = int(source.get("hwnd") or 0)
-        if not self.video or not hwnd or source.get("kind") != "window":
+        hwnd = _watch_window_hwnd(source)
+        if not self.video or not hwnd or (source.get("kind") != "window" and not source.get("video_link")):
             return
         if not capture_window_iconic(hwnd):
             _KEPT_BACKGROUND.add(hwnd)  # already restored; keep the bookkeeping current
@@ -2540,6 +2590,8 @@ class _Engine:
             return
         again = hwnd in _KEPT_BACKGROUND
         _KEPT_BACKGROUND.add(hwnd)
+        if source.get("video_link"):
+            _LINK_HOSTS_KEPT.add(hwnd)
         _VIDEO_WINDOWS[hwnd] = time.time()
         _append_log(
             {

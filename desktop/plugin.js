@@ -1664,13 +1664,6 @@ function PeripheralVisionPane({ ctx }) {
         setLinkUrl(previousUrl)
         return
       }
-      if (document.visibilityState === 'hidden') {
-        // The window went hidden (minimized) before the start: at the rect there is nothing on
-        // screen to grab. The visibility listener puts the same player and watch back on show.
-        linkResumeRef.current = embed
-        setLinkStarting(false)
-        return
-      }
       const sessionId = liveSessionId || ''
       const result = await ctx.rest('/start', {
         method: 'POST',
@@ -1687,9 +1680,15 @@ function PeripheralVisionPane({ ctx }) {
         setError(result.error || 'could not start')
         setLinkStarting(false)
         setLinkUrl(previousUrl)
-      } else if (document.visibilityState === 'hidden') {
-        // Hidden in the instant the start was in flight: a screen grab of the rect now sees
-        // whatever the desktop shows there, so stop at once and resume when the window returns.
+      } else if (
+        document.visibilityState === 'hidden' &&
+        !(result && result.status && result.status.monitor && result.status.monitor.host_hwnd)
+      ) {
+        // Hidden and the backend did not resolve the watch's host window (non-Windows backend
+        // or resolution failed): the grab stays a screen grab of the rect, which now shows
+        // whatever the desktop put there. Stop at once and resume when the window returns.
+        // With a host window the backend keeps watching: the engine restores the minimized
+        // host into the background without activation and grabs its own pixels.
         linkResumeRef.current = embed
         ctx.rest('/stop', { method: 'POST', body: {} }).catch(() => {})
       } else {
@@ -1750,15 +1749,20 @@ function PeripheralVisionPane({ ctx }) {
       }
     }
   }, [ctx])
-  // A hidden window (minimized) has no pixels on screen: the player's rect now shows whatever
-  // the desktop put there, and Chromium stops painting the hidden window. A screen grab of the
-  // rect is not the video — pause the watch while hidden (remember the player URL) and put the
-  // same player and watch back when the window returns.
+  // A hidden window (minimized) stops painting, and an un-hosted screen grab of the rect would
+  // now show whatever the desktop put there. A video link whose host window the backend resolved
+  // is the exception: the engine restores the minimized host into the background (no activation)
+  // and grabs the host's own pixels, so the watch keeps running through a minimize. Only an
+  // un-hosted link watch is paused here and put back when the window returns.
   const linkPlayerMounted = Boolean((linkWatchRunning || linkStarting) && linkPlayerUrl)
   const linkPlayerMountedRef = useRef(false)
   useEffect(() => {
     linkPlayerMountedRef.current = linkPlayerMounted
   }, [linkPlayerMounted])
+  const linkHasHostRef = useRef(false)
+  useEffect(() => {
+    linkHasHostRef.current = Boolean(linkWatchRunning && data.source && data.source.host_hwnd)
+  }, [data.source, linkWatchRunning])
   const linkPlayerRef = useRef('')
   useEffect(() => {
     linkPlayerRef.current = linkPlayerUrl
@@ -1770,7 +1774,7 @@ function PeripheralVisionPane({ ctx }) {
   useEffect(() => {
     const onVisibility = () => {
       if (document.visibilityState === 'hidden') {
-        if (linkPlayerMountedRef.current) {
+        if (linkPlayerMountedRef.current && !linkHasHostRef.current) {
           linkResumeRef.current = linkPlayerRef.current
           ctx.rest('/stop', { method: 'POST', body: {} }).catch(() => {})
         }
