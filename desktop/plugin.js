@@ -2045,14 +2045,18 @@ function PeripheralVisionPane({ ctx }) {
       // Watch trigger: plain-language condition the engine tests against each fresh
       // description. Edge-triggered — fires once on false→true, rearms on false.
       jsxs('div', {
-        className: 'flex items-center gap-2 text-xs text-(--ui-text-tertiary)',
+        // flex-wrap lets the row spill onto a second line when the sidebar is narrow, so
+        // nothing slides past the edge. Each child must be allowed to shrink or grow:
+        // the text label no flex; the field min-w-0 + flex-1 (shrinkable, flexible);
+        // the button flex-shrink-0 (never crushed); 'fired' no flex.
+        className: 'flex flex-wrap items-center gap-2 text-xs text-(--ui-text-tertiary)',
         children: [
           jsx('span', { children: 'Watch trigger:' }),
           jsx('input', {
             type: 'text',
-            // Wide, not the fixed 8rem blink box: the condition is free text you need to
-            // edit and clear. No min-width clamp so the field can shrink when idle.
-            className: 'min-w-[12rem] flex-1 rounded border border-(--ui-stroke-secondary) bg-(--ui-bg-secondary) px-2 py-1.5 text-xs text-(--ui-text-primary)',
+            // min-w-0 is REQUIRED on a flex-1 element: without it the flex item's default
+            // min-width (auto) prevents shrinking, so the row overflows past the sidebar.
+            className: 'min-w-0 flex-1 rounded border border-(--ui-stroke-secondary) bg-(--ui-bg-secondary) px-2 py-1.5 text-xs text-(--ui-text-primary)',
             spellCheck: false,
             autoComplete: 'off',
             'aria-label': 'watch trigger condition',
@@ -2069,7 +2073,7 @@ function PeripheralVisionPane({ ctx }) {
             type: 'button',
             onClick: () => armTrigger(!armPick),
             className:
-              'rounded border border-(--ui-stroke-secondary) px-2.5 py-1.5 text-xs text-(--ui-text-primary)',
+              'flex-shrink-0 whitespace-nowrap rounded border border-(--ui-stroke-secondary) px-2.5 py-1.5 text-xs text-(--ui-text-primary)',
             // The label is the STATE, per user preference: "Armed" when armed, "Disarmed"
             // when not; the dot mirrors it (filled = armed, hollow = disarmed).
             children: (armPick ? '● Armed' : '○ Disarmed')
