@@ -750,19 +750,19 @@ def test_the_video_link_pane_wiring() -> None:
     assert "children: 'Watch'" in row
     assert "toEmbedUrl(linkDraft)" in pane
     # direct media play in a <video> with native controls; everything else uses an iframe
-    assert "isDirectMedia(linkUrl)" in pane
+    assert "isDirectMedia(linkPlayerUrl)" in pane
     assert "jsx('video'" in pane and "controls: true" in pane
     assert "ref: linkFrameRef" in pane
     # the embed replaces the live img while a video-link watch runs (and while it is starting:
     # the player mounts first so its rect can be measured before /start)
-    assert "(linkWatchRunning || linkStarting) && linkUrl" in pane
+    assert "(linkWatchRunning || linkStarting) && linkPlayerUrl" in pane
     assert "allowFullScreen: true" in pane
     # the start call posts the rect and a video-link id
     assert "source_id: sourceId" in pane and "video-link-${Date.now()}" in pane
     assert "rect," in pane
     # the rect stays fresh: a beat + resize/scroll listeners posting /video_rect
     assert "'/video_rect'" in pane
-    assert "setInterval(push, 2000)" in pane
+    assert "setInterval(push, 1000)" in pane
     assert "window.addEventListener('resize', push)" in pane
     # the selection gate is published for the link source like any other pick
     assert "await pushSelection(sourceId)" in pane

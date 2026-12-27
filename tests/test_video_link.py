@@ -126,7 +126,7 @@ def test_the_link_watch_never_starts_on_a_guessed_rect():
     assert "await waitForLinkRect()" in pane
     assert "the watch was not started" in pane
     # the player mounts just before the rect is measured, and status keeps it mounted after
-    assert "(linkWatchRunning || linkStarting) && linkUrl" in pane
+    assert "(linkWatchRunning || linkStarting) && linkPlayerUrl" in pane
     assert "if (linkWatchRunning && linkStarting) setLinkStarting(false)" in pane
 
 
@@ -298,3 +298,56 @@ def test_the_trigger_firing_sends_a_notification():
     assert "host.notify({ kind: 'info', title, message" in pane
     assert "ctx.os && typeof ctx.os.notify === 'function'" in pane
     assert "watch trigger fired" in pane
+
+
+# ── a link watch survives a pane remount, and only runs while its player is on screen ─────
+
+
+def test_the_posted_link_rides_along_so_a_remounted_pane_can_restore_its_player():
+    """A pane that unmounts and remounts (or a renderer that reloads) loses the clicked URL.
+    The backend keeps the embed link it was started with, /status reports it, and the player
+    slot renders that URL again — the player the running watch's rect points at."""
+    rect = {"x": 10, "y": 20, "width": 640, "height": 360}
+    source = plugin_api._video_link_source("video-link-1", {"rect": rect, "link": "http://127.0.0.1:9/embed/abc"})
+    assert source["link"] == "http://127.0.0.1:9/embed/abc"
+    assert "link" not in plugin_api._video_link_source("video-link-1", {"rect": rect})
+    # blob: URLs die with the document that made them — never restored from a stale status
+    dead = plugin_api._video_link_source("video-link-1", {"rect": rect, "link": "blob:http://127.0.0.1:9/0b1"})
+    assert "link" not in dead
+
+    pane = PANE.read_text(encoding="utf-8")
+    assert "link: embed," in pane
+    assert "linkUrl || (linkWatchRunning ? String((data.source && data.source.link) || '') : '')" in pane
+    assert "(linkWatchRunning || linkStarting) && linkPlayerUrl" in pane
+
+
+def test_closing_the_pane_stops_its_video_link_watch():
+    """The video is only on screen while the pane showing its player is mounted: leaving the
+    engine on the old rect after the pane unmounts would describe whatever now occupies that
+    area under the video-only prompt."""
+    pane = PANE.read_text(encoding="utf-8")
+    assert "ctx.rest('/stop', { method: 'POST', body: {} })" in pane
+    assert "linkWatchRunningRef.current" in pane
+
+
+def test_a_bad_link_rect_is_refused_as_a_bad_request():
+    """A rect that is not a dict (string, list, number) raised AttributeError on rect.get and
+    answered 500; it must be refused like any other bad rect, at both endpoints."""
+    source = plugin_api._video_link_source("video-link-1", {"rect": "640x360"})
+    assert source["error"] == "rect with numeric x, y, width, height is required for a video link"
+    rect, error = plugin_api._link_rect_from_payload({"rect": [0, 0, 100, 100]})
+    assert rect is None and error == "rect with numeric x, y, width, height is required for a video link"
+    clean, error = plugin_api._link_rect_from_payload(
+        {"rect": {"x": 1.9, "y": 2, "width": 64, "height": 36}}
+    )
+    assert error is None and clean == {"x": 1, "y": 2, "width": 64, "height": 36}
+
+
+def test_the_rect_follow_up_only_counts_a_confirmed_update():
+    """The move/resize follow-up used to mark a rect sent before the reply: an ok:false reply
+    (the watch changed mid-update) was never retried and overlapping pushes could land out of
+    order. Now one push is in flight, and a rejected one leaves the key for the next beat."""
+    pane = PANE.read_text(encoding="utf-8")
+    assert "if (inflight) return" in pane
+    assert "last = result && result.ok === false ? '' : key" in pane
+    assert "const beat = setInterval(push, 1000)" in pane

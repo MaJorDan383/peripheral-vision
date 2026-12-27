@@ -1348,14 +1348,20 @@ def _fallback_note(source: dict[str, Any], entry: dict[str, Any], reason: str) -
 # ── Monitor grab ────────────────────────────────────────────────────────────
 
 def _grab_monitor(source: dict[str, Any]):
-    """Capture a monitor region via GDI."""
+    """Capture a monitor region via GDI.
+
+    ``all_screens=True``: with Pillow's default the grab only covers the PRIMARY display and
+    any bbox outside it (a second monitor at negative x, a video link on a secondary display)
+    comes back solid black. The whole virtual screen is the coordinate space the pane's rects
+    and the monitor listing use.
+    """
     from PIL import ImageGrab
 
     x = int(source.get("x", 0))
     y = int(source.get("y", 0))
     w = int(source.get("width", 1920))
     h = int(source.get("height", 1080))
-    img = ImageGrab.grab(bbox=(x, y, x + w, y + h))
+    img = ImageGrab.grab(bbox=(x, y, x + w, y + h), all_screens=True)
     _GRAB_STATE.method = "monitor"
     return img
 
@@ -1735,7 +1741,7 @@ def _grab_window(source: dict[str, Any]):
             left, top, right, bottom = rect
             from PIL import ImageGrab
 
-            img = ImageGrab.grab(bbox=(left, top, right, bottom))
+            img = ImageGrab.grab(bbox=(left, top, right, bottom), all_screens=True)
             if not _is_blank(img):
                 _GRAB_STATE.method = "screen"
                 return img

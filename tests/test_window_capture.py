@@ -83,8 +83,8 @@ def screen_grab(monkeypatch):
     """Record whether the screen fallback was reached at all."""
     calls: list[tuple] = []
 
-    def _grab(bbox=None):
-        calls.append(bbox)
+    def _grab(bbox=None, **kwargs):
+        calls.append((bbox, kwargs))
         return _content()
 
     monkeypatch.setattr(ImageGrab, "grab", _grab)
@@ -133,9 +133,20 @@ def test_the_screen_grab_is_used_when_the_window_is_on_top(windows_env, screen_g
 
     img = cw._grab_window({"hwnd": 14})
 
-    assert screen_grab == [(5, 6, 105, 106)], "an unobstructed window may be grabbed from the screen"
+    assert screen_grab == [((5, 6, 105, 106), {"all_screens": True})], "an unobstructed window may be grabbed from the screen"
     assert _brightness(img) > 50
     assert cw._GRAB_STATE.method == "screen"
+
+
+def test_a_monitor_grab_covers_the_whole_virtual_screen(screen_grab):
+    """Pillow's default bbox grab only captures the PRIMARY display: a bbox on a second
+    monitor (negative-origin coordinates) comes back solid black. The monitor grab — the
+    video-link watch's grab — must ask for all screens."""
+    img = cw._grab_monitor({"x": -1920, "y": 0, "width": 640, "height": 360})
+
+    assert img is not None
+    assert screen_grab == [((-1920, 0, -1280, 360), {"all_screens": True})]
+    assert cw._GRAB_STATE.method == "monitor"
 
 
 def test_a_minimized_window_goes_straight_to_the_thumbnail(windows_env, monkeypatch):

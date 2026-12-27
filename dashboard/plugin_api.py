@@ -338,6 +338,27 @@ def _source_from_id(source_id: str) -> Optional[dict[str, Any]]:
     return None
 
 
+def _link_rect_from_payload(payload: dict[str, Any]) -> tuple[Optional[dict[str, int]], Optional[str]]:
+    """Validate a posted video-link rect: a dict with numeric x/y/width/height in sane bounds.
+
+    A non-dict ``rect`` (a string, list, number) used to raise AttributeError on ``rect.get``
+    and surface as a 500; it is a bad request, answered with an error like any other.
+    """
+    rect = payload.get("rect")
+    if not isinstance(rect, dict):
+        return None, "rect with numeric x, y, width, height is required for a video link"
+    try:
+        x = int(rect.get("x"))
+        y = int(rect.get("y"))
+        width = int(rect.get("width"))
+        height = int(rect.get("height"))
+    except (TypeError, ValueError):
+        return None, "rect with numeric x, y, width, height is required for a video link"
+    if width < 16 or height < 16 or width > 20000 or height > 20000:
+        return None, "rect width/height must be 16–20000"
+    return {"x": x, "y": y, "width": width, "height": height}, None
+
+
 def _video_link_source(source_id: str, payload: dict[str, Any]) -> Optional[dict[str, Any]]:
     """The source a posted VIDEO LINK names: a live screen rect inside the Hermes pane.
 
@@ -345,39 +366,37 @@ def _video_link_source(source_id: str, payload: dict[str, Any]) -> Optional[dict
     posts the iframe's screen rect here; the watch grabs that exact region every tick. The
     video is IN the Hermes surface — visible by construction, so it always paints live frames
     (no minimize, no occlusion) and the user plays/pauses/seeks it directly in the pane.
+
+    ``link`` (the embed URL the iframe loads) rides along so /status can hand it back: a pane
+    that remounts (or the renderer reloading) re-mounts the SAME player where the running
+    watch's rect points, instead of leaving the watch grabbing whatever is at the old rect.
     """
     if not source_id.startswith("video-link"):
         return None
-    rect = payload.get("rect") or {}
-    try:
-        x = int(rect.get("x"))
-        y = int(rect.get("y"))
-        width = int(rect.get("width"))
-        height = int(rect.get("height"))
-    except (TypeError, ValueError):
+    rect, error = _link_rect_from_payload(payload)
+    if error:
         return {
             "id": source_id,
             "kind": "monitor",
             "label": str(payload.get("label") or "Video link"),
-            "error": "rect with numeric x, y, width, height is required for a video link",
+            "error": error,
         }
-    if width < 16 or height < 16 or width > 20000 or height > 20000:
-        return {
-            "id": source_id,
-            "kind": "monitor",
-            "label": str(payload.get("label") or "Video link"),
-            "error": "rect width/height must be 16–20000",
-        }
-    return {
+    source = {
         "id": source_id,
         "kind": "monitor",  # a screen-region grab
-        "x": x,
-        "y": y,
-        "width": width,
-        "height": height,
+        **rect,
         "label": str(payload.get("label") or "Video link"),
         "video_link": True,
     }
+    link = payload.get("link")
+    if isinstance(link, str):
+        link = link.strip()
+        # blob: URLs exist only in the document that minted them — after a renderer reload they
+        # are dead, so only real URLs ride along (an attached local file is not restored; the
+        # pane falls back to its preview until the user attaches/plays again).
+        if link.startswith(("http://", "https://")) and len(link) <= 2048:
+            source["link"] = link
+    return source
 
 
 def list_sources() -> dict[str, Any]:
@@ -3475,16 +3494,10 @@ async def post_video_rect(payload: dict[str, Any] = Body(default={})) -> dict[st
     source = ENGINE.monitor or {}
     if not str(source.get("id") or "").startswith("video-link"):
         return {"ok": False, "error": "no video-link watch is running"}
-    rect = payload.get("rect") or {}
-    try:
-        x = int(rect.get("x"))
-        y = int(rect.get("y"))
-        width = int(rect.get("width"))
-        height = int(rect.get("height"))
-    except (TypeError, ValueError):
-        return {"ok": False, "error": "rect with numeric x, y, width, height is required"}
-    if width < 16 or height < 16 or width > 20000 or height > 20000:
-        return {"ok": False, "error": "rect width/height must be 16–20000"}
+    rect, error = _link_rect_from_payload(payload)
+    if error:
+        return {"ok": False, "error": error}
+    x, y, width, height = rect["x"], rect["y"], rect["width"], rect["height"]
     with ENGINE._lock:
         if str((ENGINE.monitor or {}).get("id") or "") != str(source.get("id") or ""):
             return {"ok": False, "error": "the watch changed mid-update"}

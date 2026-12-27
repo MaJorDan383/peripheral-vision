@@ -1645,6 +1645,7 @@ function PeripheralVisionPane({ ctx }) {
       }
     }
     const sourceId = `video-link-${Date.now()}`
+    const previousUrl = linkUrl
     haptic('tap')
     setBusy(true)
     setError('')
@@ -1658,7 +1659,7 @@ function PeripheralVisionPane({ ctx }) {
       if (!rect) {
         setError('the video player did not appear in the pane — the watch was not started')
         setLinkStarting(false)
-        setLinkUrl('')
+        setLinkUrl(previousUrl)
         return
       }
       const sessionId = liveSessionId || ''
@@ -1668,6 +1669,7 @@ function PeripheralVisionPane({ ctx }) {
           source_id: sourceId,
           rect,
           label: 'Video link',
+          link: embed,
           interval_ms: Number(intervalMs),
           session_id: sessionId
         }
@@ -1675,19 +1677,19 @@ function PeripheralVisionPane({ ctx }) {
       if (result && result.ok === false) {
         setError(result.error || 'could not start')
         setLinkStarting(false)
-        setLinkUrl('')
+        setLinkUrl(previousUrl)
       } else {
         host.notify({ kind: 'info', message: 'Peripheral Vision → video link (playing in the pane)' })
       }
     } catch (err) {
       setError(String((err && err.message) || err))
       setLinkStarting(false)
-      setLinkUrl('')
+      setLinkUrl(previousUrl)
     } finally {
       setBusy(false)
       refresh()
     }
-  }, [ctx, intervalMs, linkDraft, linkScreenRect, liveSessionId, pushSelection, refresh, toEmbedUrl, waitForLinkRect])
+  }, [ctx, intervalMs, linkDraft, linkScreenRect, linkUrl, liveSessionId, pushSelection, refresh, toEmbedUrl, waitForLinkRect])
 
   // "Attach" button: opens the native file picker, creates a blob: object URL for the chosen
   // file, and posts it through postLink with a pre-resolved URL (so toEmbedUrl is skipped —
@@ -1706,31 +1708,59 @@ function PeripheralVisionPane({ ctx }) {
     [postLink]
   )
 
-  // Keep the watch's rect in step with the pane: window move/resize and a 2s beat while a
+  // Keep the watch's rect in step with the pane: window move/resize and a 1s beat while a
   // video-link watch runs. A missed update costs one stale-tick grab at the old rect.
   const linkWatchRunning = running && String((data.source && data.source.id) || '').startsWith('video-link')
+  // The player URL the player slot renders: the pane's own post, or — for a pane that
+  // remounts, or a renderer that reloads while the backend watch keeps running — the link
+  // /status reports for the running watch, so the same player comes back at the rect.
+  const linkPlayerUrl =
+    linkUrl || (linkWatchRunning ? String((data.source && data.source.link) || '') : '')
   // The player mounts the moment a link is posted (linkStarting) so its rect can be measured
   // before /start; once /status reports the link watch running, running keeps it mounted.
   useEffect(() => {
     if (linkWatchRunning && linkStarting) setLinkStarting(false)
   }, [linkStarting, linkWatchRunning])
+  // A video-link watch only sees video while the pane showing its player is mounted: when the
+  // pane unmounts (panel hidden, plugin reloaded) the player leaves the screen, and leaving
+  // the engine on the old rect would describe whatever now occupies it under the video-only
+  // prompt. Stop it here rather than let the vision watch something that is not the video.
+  const linkWatchRunningRef = useRef(false)
+  useEffect(() => {
+    linkWatchRunningRef.current = linkWatchRunning
+  }, [linkWatchRunning])
+  useEffect(() => {
+    return () => {
+      if (linkWatchRunningRef.current) {
+        ctx.rest('/stop', { method: 'POST', body: {} }).catch(() => {})
+      }
+    }
+  }, [ctx])
   useEffect(() => {
     if (!linkWatchRunning) return undefined
     let last = ''
+    let inflight = false
     const push = async () => {
+      if (inflight) return
       const rect = linkScreenRect()
       if (!rect) return
       const key = `${rect.x},${rect.y},${rect.width},${rect.height}`
       if (key === last) return
-      last = key
+      inflight = true
       try {
-        await ctx.rest('/video_rect', { method: 'POST', body: { rect } })
+        const result = await ctx.rest('/video_rect', { method: 'POST', body: { rect } })
+        // Only a confirmed update counts as sent: an ok:false reply (the watch changed
+        // mid-update, no link watch running) or a throw leaves last untouched for a retry,
+        // and overlap is dropped rather than letting an older reply land after a newer one.
+        last = result && result.ok === false ? '' : key
       } catch {
-        last = '' // retry on the next beat
+        last = ''
+      } finally {
+        inflight = false
       }
     }
     push()
-    const beat = setInterval(push, 2000)
+    const beat = setInterval(push, 1000)
     window.addEventListener('resize', push)
     window.addEventListener('scroll', push, true)
     return () => {
@@ -2233,11 +2263,11 @@ function PeripheralVisionPane({ ctx }) {
               }),
       // The video-link player and the normal preview share one slot — directly under the
       // "Watching" text, where the source preview normally sits.
-      (linkWatchRunning || linkStarting) && linkUrl
-        ? isDirectMedia(linkUrl)
+      (linkWatchRunning || linkStarting) && linkPlayerUrl
+        ? isDirectMedia(linkPlayerUrl)
           ? jsx('video', {
               ref: linkFrameRef,
-              src: linkUrl,
+              src: linkPlayerUrl,
               controls: true,
               autoPlay: true,
               title: 'Posted video link',
@@ -2246,7 +2276,7 @@ function PeripheralVisionPane({ ctx }) {
             })
           : jsx('iframe', {
               ref: linkFrameRef,
-              src: linkUrl,
+              src: linkPlayerUrl,
               title: 'Posted video link',
               allow:
                 'accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share; fullscreen',
