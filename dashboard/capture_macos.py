@@ -496,6 +496,9 @@ def _window_rect(hwnd: int) -> Optional[tuple[int, int, int, int]]:
     x, y, width, height = _rect_parts(_field(entry, "Bounds"))
     if width <= 0 or height <= 0:
         return None
+    # Fail closed: a zero-sized (iconic/resting) window has no frame to grab.
+    if x == 0 and y == 0 and width == 0 and height == 0:
+        return None
     return (x, y, x + width, y + height)
 
 
