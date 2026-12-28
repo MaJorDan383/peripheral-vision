@@ -2148,9 +2148,17 @@ def _write_text_atomic(path: Path, text: str) -> None:
     pid + a random suffix, so writers only ever contend on the final atomic swap.
     """
     path.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        path.parent.chmod(0o700)
+    except OSError:
+        pass
     tmp = path.with_name(f"{path.name}.{os.getpid()}-{uuid.uuid4().hex[:8]}.tmp")
     try:
         tmp.write_text(text, encoding="utf-8")
+        try:
+            tmp.chmod(0o600)
+        except OSError:
+            pass
         for attempt in range(6):  # Windows: a reader holding the target can briefly refuse the swap
             try:
                 os.replace(tmp, path)
@@ -3344,10 +3352,9 @@ def _selection_write_allowed(request: Optional[Request]) -> bool:
     except HTTPException:
         return False
     except Exception:
-        # The auth layer exists but can't be verified from here; auth_middleware has
-        # already gated every non-public /api/ route, so anything that reached this
-        # handler is a session the dashboard accepted.
-        return True
+        # Fail closed: an auth layer that exists but can't be verified from here
+        # is treated as "not a dashboard session", so publishing stays gated.
+        return False
 
 
 @router.post("/select")
@@ -3807,7 +3814,7 @@ async def post_snap_stop(payload: dict[str, Any] = Body(default={})) -> dict[str
 
 @router.get("/preview")
 async def get_preview(
-    width: int = 640, hwnd: int = 0, source_id: str = ""
+    width: int = 640, hwnd: int = 0, source_id: str = "", request: Request = None
 ) -> dict[str, Any]:
     """The pane's thumbnail: the frame being watched, or one source on request.
 
@@ -3817,12 +3824,16 @@ async def get_preview(
     the source's last captured frame answers instead, flagged ``last_frame``. The watch loop's
     status is untouched: grab state is per thread.
 
-    Picker previews (``source_id`` / ``hwnd``) bypass the selection gate — they are metadata, not
-    the watched frame, and the picker must show them before any source is chosen.
+    Picker previews (``source_id`` / ``hwnd``) are still gated by the dashboard session that
+    owns the pane selection: a caller without the dashboard auth token cannot use them to
+    capture arbitrary sources.
     """
     width = max(1, width)  # guard: 0 or negative → resize((0,0)) crash
     picker_preview = bool(source_id) or bool(hwnd)
-    if not picker_preview:
+    if picker_preview:
+        if not _selection_write_allowed(request):
+            return {"ok": False, "error": "publishing a selection requires the dashboard session"}
+    else:
         refused = _selection_refusal()
         if refused:
             return refused
