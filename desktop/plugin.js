@@ -2329,8 +2329,11 @@ function PeripheralVisionPane({ ctx }) {
               ref: linkFrameRef,
               src: linkPlayerUrl,
               title: 'Posted video link',
-              allow:
-                'accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share; fullscreen',
+              // The page is arbitrary third-party content: sandbox it (the players need
+              // scripts, their own storage/origin and Presentation/fullscreen) and grant
+              // only the permissions a video player uses.
+              sandbox: 'allow-same-origin allow-scripts allow-presentation',
+              allow: 'autoplay; encrypted-media; picture-in-picture; fullscreen',
               allowFullScreen: true,
               loading: 'lazy',
               referrerPolicy: 'strict-origin-when-cross-origin',
