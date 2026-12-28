@@ -99,7 +99,7 @@ class _MSG(ctypes.Structure):
         ("hwnd", ctypes.c_void_p),
         ("message", ctypes.c_uint),
         ("wParam", ctypes.c_size_t),
-        ("lParam", ctypes.c_long),
+        ("lParam", ctypes.c_longlong),
         ("time", ctypes.c_uint),
         ("ptX", ctypes.c_long),
         ("ptY", ctypes.c_long),
@@ -2375,6 +2375,8 @@ def _grab_camera(source: dict[str, Any]):
                     cap.release()
                 except Exception:
                     pass
+                _CAM_HANDLE["cap"] = None
+                _CAM_HANDLE["index"] = None
                 # Do not blame a phantom lock first: this build of OpenCV may have no usable
                 # camera backend at all (this host: headless 5.0.0, neither DSHOW nor MSMF),
                 # in which case a DSHOW open always fails while ffmpeg reads the very same
