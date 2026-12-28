@@ -507,7 +507,8 @@ def _ffmpeg_candidates() -> list[str]:
     which = shutil.which("ffmpeg")
     if which:
         candidates.append(which)
-    candidates.append(r"C:\tools\ffmpeg\bin\ffmpeg.exe")
+    # (Removed the hard-coded machine-wide C:\tools\ffmpeg path: it is writable
+    # by any local user and could be planted. Prefer PATH/env/per-user/bundled.)
     try:
         local = os.environ.get("LOCALAPPDATA") or str(Path.home() / "AppData" / "Local")
         candidates.append(os.path.join(local, "hermes", "tools", "ffmpeg", "bin", "ffmpeg.exe"))
