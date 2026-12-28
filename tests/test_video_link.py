@@ -444,6 +444,30 @@ def test_minimizing_a_hosted_link_watch_keeps_it_running_and_restores_the_host(m
     assert plugin_api._KEPT_BACKGROUND == set() and plugin_api._LINK_HOSTS_KEPT == set()
 
 
+def test_a_link_host_is_no_longer_kept_when_the_watch_moves_to_a_video_window(monkeypatch):
+    """A host kept for a link must not linger in the kept set when the next watch is a video
+    window; it is left restored (never minimized) and dropped from the bookkeeping."""
+    logs: list[dict] = []
+    monkeypatch.setattr(plugin_api, "_append_log", logs.append)
+    minimized: list[dict] = []
+    monkeypatch.setattr(
+        plugin_api,
+        "capture_minimize_window_in_background",
+        lambda s: minimized.append(s) or True,
+    )
+    plugin_api._KEPT_BACKGROUND.update({4242, 777})
+    plugin_api._LINK_HOSTS_KEPT.add(4242)
+    plugin_api._VIDEO_WINDOWS[777] = 1.0
+    next_source = {"id": "window-777", "kind": "window", "hwnd": 777}
+
+    plugin_api._release_kept_background(next_source)
+
+    assert minimized == [], "the Hermes host is left restored, the video window stays kept"
+    assert 4242 not in plugin_api._KEPT_BACKGROUND and not plugin_api._LINK_HOSTS_KEPT
+    assert 777 in plugin_api._KEPT_BACKGROUND
+    assert logs[-1]["event"] == "video_link_host_left_restored" and logs[-1]["hwnd"] == 4242
+
+
 def test_ending_an_unhosted_link_watch_still_pauses_on_hide():
     """A link watch that resolved NO host window stays a screen grab of the rect: hiding the
     window would show the desktop there under the video-only prompt. Only that case pauses

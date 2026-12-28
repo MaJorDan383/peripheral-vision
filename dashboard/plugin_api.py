@@ -2231,16 +2231,18 @@ def _release_kept_background(next_source: Optional[dict[str, Any]] = None) -> No
     next_hwnd = _watch_window_hwnd(next_source)
     next_video = bool(next_hwnd and next_hwnd in _VIDEO_WINDOWS)
     for hwnd in list(_KEPT_BACKGROUND):
-        if hwnd == next_hwnd or next_video:
-            continue
         if hwnd in _LINK_HOSTS_KEPT:
             # Restored for a video link: leave the host app restored (never minimize Hermes
-            # under the user when the watch ends).
-            _KEPT_BACKGROUND.discard(hwnd)
-            _LINK_HOSTS_KEPT.discard(hwnd)
-            _append_log(
-                {"ts": time.time(), "event": "video_link_host_left_restored", "hwnd": hwnd}
-            )
+            # under the user when the watch moves on or ends). The bookkeeping stays only while
+            # the next watch is still on that host.
+            if hwnd != next_hwnd:
+                _KEPT_BACKGROUND.discard(hwnd)
+                _LINK_HOSTS_KEPT.discard(hwnd)
+                _append_log(
+                    {"ts": time.time(), "event": "video_link_host_left_restored", "hwnd": hwnd}
+                )
+            continue
+        if hwnd == next_hwnd or next_video:
             continue
         try:
             ok = bool(capture_minimize_window_in_background({"kind": "window", "hwnd": hwnd}))

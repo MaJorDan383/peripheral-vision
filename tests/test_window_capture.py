@@ -402,6 +402,7 @@ def test_a_window_roi_is_cropped_from_the_host_windows_own_pixels(windows_env, s
         cw, "_grab_window", lambda source: asked.append(source) or _roi_frame()
     )
     monkeypatch.setattr(cw, "_window_rect", lambda hwnd: (1000, 500, 1400, 800))
+    cw._GRAB_STATE.method = ""  # frame-mapped path (thumbnail / screen fallback)
 
     roi = cw.grab_window_roi(77, {"x": 1050, "y": 600, "width": 200, "height": 100})
 
@@ -414,12 +415,40 @@ def test_a_window_roi_is_cropped_from_the_host_windows_own_pixels(windows_env, s
     assert roi.getpixel((199, 99)) == (200, 50, 90)
 
 
+def test_a_printwindow_roi_is_mapped_from_the_raw_window_rect_not_the_dwm_frame(
+    windows_env, monkeypatch
+):
+    """PrintWindow paints from the RAW window rect (invisible resize borders included) at 1:1,
+    while the DWM frame is inset from it. On a maximized window (measured: GetWindowRect starts
+    at -12,-12, frame at 0,0) mapping from the frame shifts the ROI by 12 px. The bitmap is
+    sized to the frame, so the crop is clamped to the pixels the bitmap holds."""
+    block = Image.new("RGB", (400, 300), (10, 20, 30))
+    for x in range(100, 300):
+        for y in range(100, 200):
+            block.putpixel((x, y), (200, 50, 90))  # bright block in BITMAP coordinates
+    monkeypatch.setattr(cw, "_grab_window", lambda source: block)
+    cw._GRAB_STATE.method = "printwindow"
+    monkeypatch.setattr(cw, "_window_rect", lambda hwnd: (0, 0, 400, 300))
+    monkeypatch.setattr(cw, "_window_rect_raw", lambda hwnd: (-12, -12, 412, 308))
+
+    # screen rect (100,100)-(300,200) is bitmap (112,112)-(312,212) with the raw origin -12
+    roi = cw.grab_window_roi(77, {"x": 100, "y": 100, "width": 200, "height": 100})
+
+    assert roi.size == (200, 100)
+    assert roi.getpixel((0, 0)) == (200, 50, 90), "bitmap row 112 is inside the block (100..200)"
+    assert roi.getpixel((0, 99)) == (10, 20, 30), (
+        "bitmap row 211 is past the block: the ROI is shifted by the raw origin; "
+        "a frame-origin mapping would end at bitmap row 200"
+    )
+
+
 def test_a_window_roi_maps_a_downscaled_thumbnail_back_to_screen_coords(windows_env, monkeypatch):
     """The thumbnail capture is capped in size; the ROI must be mapped through the same scale."""
     monkeypatch.setattr(
         cw, "_grab_window", lambda source: _roi_frame(400, 300, size=(200, 150))
     )
     monkeypatch.setattr(cw, "_window_rect", lambda hwnd: (1000, 500, 1400, 800))
+    cw._GRAB_STATE.method = "thumbnail"
 
     roi = cw.grab_window_roi(77, {"x": 1100, "y": 600, "width": 200, "height": 100})
 

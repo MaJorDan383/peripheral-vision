@@ -1161,6 +1161,24 @@ def _window_rect(hwnd: int) -> Optional[tuple[int, int, int, int]]:
         return None
 
 
+def _window_rect_raw(hwnd: int) -> Optional[tuple[int, int, int, int]]:
+    """The raw Win32 window rect (invisible resize borders included), or None.
+
+    PrintWindow paints a window at 1:1 into the DC from THIS rect's top-left corner, while the
+    DWM frame bounds (``_window_rect``) are inset from it by the invisible borders (measured on
+    a maximized 3840x2069 Hermes window: GetWindowRect (-12,-12,3852,2081), frame (0,0,3840,
+    2069), and the printed bitmap's (12,12) is the frame's (0,0)). Anything that maps a screen
+    rect into a PrintWindow bitmap must offset by this rect, not the frame.
+    """
+    try:
+        rect = _RECT()
+        if not ctypes.windll.user32.GetWindowRect(ctypes.c_void_p(hwnd), ctypes.byref(rect)):
+            return None
+        return (int(rect.left), int(rect.top), int(rect.right), int(rect.bottom))
+    except Exception:
+        return None
+
+
 def _restored_rect(hwnd: int) -> Optional[tuple[int, int, int, int]]:
     """The rectangle a minimized window restores to."""
     try:
@@ -1842,6 +1860,7 @@ def grab_window_roi(hwnd: int, rect: dict[str, Any]):
 
     user32 = ctypes.windll.user32
     minimized = bool(user32.IsIconic(ctypes.c_void_p(host)))
+    method = str(_GRAB_STATE.method or "")
     geo = (_restored_rect(host) if minimized else _window_rect(host)) or _window_rect(host)
     if not geo:
         raise _SourceGone()
@@ -1849,17 +1868,34 @@ def grab_window_roi(hwnd: int, rect: dict[str, Any]):
     gw, gh = gr - gl, gb - gt
     if gw <= 0 or gh <= 0 or img is None or img.width <= 0 or img.height <= 0:
         raise RuntimeError("the host window has no usable geometry")
-    sx = img.width / float(gw)
-    sy = img.height / float(gh)
     left, top = max(gl, rx), max(gt, ry)
     right, bottom = min(gr, rx + rw), min(gb, ry + rh)
     if right - left < 8 or bottom - top < 8:
         raise _SourceGone()  # the player is no longer over its host window
+
+    # Where the bitmap's pixel (0,0) sits on screen, and its pixels per screen pixel:
+    #  - DWM thumbnail / screen fallback: the DWM frame origin, scaled (thumbnail is capped).
+    #  - PrintWindow: the RAW window rect origin, 1:1 (see _window_rect_raw). The bitmap is
+    #    sized to the frame, so it stops short of the raw rect's right/bottom by the border;
+    #    clamp to the pixels the bitmap actually holds.
+    ox, oy, ex, ey = gl, gt, gr, gb
+    sx = img.width / float(gw)
+    sy = img.height / float(gh)
+    if not minimized and method == "printwindow":
+        raw = _window_rect_raw(host)
+        if raw:
+            ox, oy = raw[0], raw[1]
+            ex, ey = min(raw[2], ox + img.width), min(raw[3], oy + img.height)
+            sx = sy = 1.0
+    left, top = max(left, ox), max(top, oy)
+    right, bottom = min(right, ex), min(bottom, ey)
+    if right - left < 8 or bottom - top < 8:
+        raise _SourceGone()
     box = (
-        int(round((left - gl) * sx)),
-        int(round((top - gt) * sy)),
-        int(round((right - gl) * sx)),
-        int(round((bottom - gt) * sy)),
+        int(round((left - ox) * sx)),
+        int(round((top - oy) * sy)),
+        int(round((right - ox) * sx)),
+        int(round((bottom - oy) * sy)),
     )
     box = (max(0, box[0]), max(0, box[1]), min(img.width, box[2]), min(img.height, box[3]))
     if box[2] - box[0] < 4 or box[3] - box[1] < 4:
