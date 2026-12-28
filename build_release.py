@@ -38,6 +38,9 @@ def collect() -> list[Path]:
     for path in sorted(PLUGIN_DIR.rglob("*")):
         if not path.is_file():
             continue
+        # Never follow symlinks into the archive.
+        if path.is_symlink():
+            continue
         rel = path.relative_to(PLUGIN_DIR)
 
         # A dot-directory anywhere above the file (.git, .pytest_cache) is never shipped.

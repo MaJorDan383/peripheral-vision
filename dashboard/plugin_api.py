@@ -358,6 +358,8 @@ def _link_rect_from_payload(payload: dict[str, Any]) -> tuple[Optional[dict[str,
         return None, "rect with numeric x, y, width, height is required for a video link"
     if width < 16 or height < 16 or width > 20000 or height > 20000:
         return None, "rect width/height must be 16–20000"
+    if abs(x) > 100000 or abs(y) > 100000:
+        return None, "rect x/y must be within ±100000"
     return {"x": x, "y": y, "width": width, "height": height}, None
 
 
@@ -3658,7 +3660,7 @@ async def post_inject_mode(payload: dict[str, Any] = Body(default={})) -> dict[s
 
 
 @router.post("/model_snapshots")
-async def post_model_snapshots(payload: dict[str, Any] = Body(default={})) -> dict[str, Any]:
+async def post_model_snapshots(payload: dict[str, Any] = Body(default={}), request: Request = None) -> dict[str, Any]:
     """Capture control: switch the snapshot ability between User and Model, and set scope.
 
     The composer's Capture control capsule (User / Model) posts here — Model is
@@ -3668,6 +3670,8 @@ async def post_model_snapshots(payload: dict[str, Any] = Body(default={})) -> di
     must be a real boolean and ``scope`` must be one of MODEL_SCOPES: anything else is a
     refusal, not a truthy guess (a typo must never hand the ability over).
     """
+    if not _selection_write_allowed(request):
+        return {"ok": False, "error": "changing Capture control requires the dashboard session"}
     enabled = payload.get("enabled")
     if not isinstance(enabled, bool):
         return {"ok": False, "error": "enabled (true or false) is required"}
