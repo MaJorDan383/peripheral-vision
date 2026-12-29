@@ -47,9 +47,15 @@ def test_youtube_player_is_a_webview_on_the_embed_session() -> None:
     assert "jsx('webview'" in source
     assert "partition: 'persist:hermes-embed'" in source
     assert "allowpopups: true" in source
-    # a clean Chrome UA (Electron's own UA trips Google's insecure-browser wall)
+    # the UA is Electron's honest one (app token stripped) — NOT a forged Chrome UA: Google
+    # rejects a UA that claims Chrome while client hints say Chromium (sign-in "insecure browser")
     assert "WEBVIEW_UA" in source
     assert "useragent: WEBVIEW_UA" in source
+    assert "navigator.userAgent" in source
+    # an explicit embedder Referer so the app's session injector never stamps youtube.com
+    # onto the top-level embed load (that yields YouTube Error 152 - "video is unavailable")
+    assert "httpreferrer: WEBVIEW_REFERRER" in source
+    assert "WEBVIEW_REFERRER" in source
     # only YouTube player URLs take the webview path; everything else keeps the iframe
     assert "isYouTubePlayer" in source
     # sandboxed iframe stays for non-YouTube embeds

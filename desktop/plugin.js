@@ -67,13 +67,24 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { jsx, jsxs } from 'react/jsx-runtime'
 
 const ID = 'peripheral-vision'
-// User-Agent for the YouTube player webview: Electron's default UA ("... Electron/...")
-// trips Google's "this browser or app may not be secure" wall on sign-in pages and bot
-// checks on the player itself. A clean Chrome UA with Electron's real Chrome major
-// version keeps rendering/sign-in behavior identical to a normal browser tab.
-const WEBVIEW_UA =
-  'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) ' +
-  `Chrome/${(typeof process !== 'undefined' && process.versions && process.versions.chrome) || '136'}.0.0.0 Safari/537.36`
+// The webview's User-Agent: Electron's OWN honest UA (navigator.userAgent, with only the
+// app-name token stripped). NOT a Chrome impersonation — Google's sign-in refuses a browser
+// whose UA claims Chrome while its other signals (Sec-CH-UA brands, window.chrome) still say
+// Chromium/Electron: "This browser or app may not be secure". Stock Electron's honest UA
+// passes that check, so the player and the sign-in pages present the real thing.
+const WEBVIEW_UA = (() => {
+  const ua = String((typeof navigator !== 'undefined' && navigator.userAgent) || '')
+  // "…(KHTML, like Gecko) Hermes Agent/1.2.3 Chrome/136.0.0.0 Electron/37.x Safari/537.36"
+  // → "…(KHTML, like Gecko) Chrome/136.0.0.0 Electron/37.x Safari/537.36"
+  return ua.replace(/\)\s+[^()]+\s+(?=Chrome\/)/, ') ')
+})()
+// The Referer the player webview presents. The desktop app's embed session injects
+// `Referer: https://www.youtube.com/` into any YouTube request that has none — fine for the
+// embed-host wrapper (its page is on 127.0.0.1), but for a TOP-LEVEL embed URL that reads as
+// "embedded on youtube.com" and the player fails with Error 152 ("This video is unavailable").
+// Setting httpreferrer on the webview gives every request a real embedder origin instead, so
+// the injection never fires and YouTube accepts the embed (error 153 without one).
+const WEBVIEW_REFERRER = 'http://127.0.0.1:9119/'
 // The registry namespaces a contribution id as `<pluginId>:<localId>`, so the pane
 // registered below is reachable as `peripheral-vision:pane`.
 const PANE_ID = `${ID}:pane`
@@ -2402,6 +2413,9 @@ function PeripheralVisionPane({ ctx }) {
                 // back, and the sign-in persists across reloads and restarts.
                 partition: 'persist:hermes-embed',
                 useragent: WEBVIEW_UA,
+                // A real embedder origin so YouTube's embed accepts the top-level player
+                // (without it the app's session injects Referer: youtube.com → Error 152).
+                httpreferrer: WEBVIEW_REFERRER,
                 webpreferences:
                   'contextIsolation=yes,nodeIntegration=no,sandbox=yes,autoplayPolicy=no-user-gesture-required',
                 // Player popups (Google account chooser etc.) open in the SAME session, so
