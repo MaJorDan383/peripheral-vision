@@ -35,3 +35,25 @@ def test_iframe_attributes_match_hermes_own_embed() -> None:
     assert "sandbox: 'allow-same-origin allow-scripts'" not in source
     assert "referrerPolicy: 'no-referrer'" not in source
     assert "referrerPolicy: 'strict-origin-when-cross-origin'" in source
+
+
+def test_youtube_player_is_a_webview_on_the_embed_session() -> None:
+    """Sign-in-required videos: the player must be a <webview> on the app's dedicated
+    persistent embed session so the player's own Sign in button works (top-level
+    navigation to accounts.google.com) and the sign-in persists. An <iframe> can never
+    host a Google sign-in, and its session dies with the page."""
+    source = PANE.read_text(encoding="utf-8")
+    # the webview branch with the app's reserved embed partition + popup support
+    assert "jsx('webview'" in source
+    assert "partition: 'persist:hermes-embed'" in source
+    assert "allowpopups: true" in source
+    # a clean Chrome UA (Electron's own UA trips Google's insecure-browser wall)
+    assert "WEBVIEW_UA" in source
+    assert "useragent: WEBVIEW_UA" in source
+    # only YouTube player URLs take the webview path; everything else keeps the iframe
+    assert "isYouTubePlayer" in source
+    # sandboxed iframe stays for non-YouTube embeds
+    assert "sandbox: 'allow-same-origin allow-scripts allow-presentation'" in source
+    # explicit sign-in affordances beside the player
+    assert "openYouTubeSignIn" in source and "reloadLinkPlayer" in source
+    assert "children: 'Sign in to YouTube'" in source

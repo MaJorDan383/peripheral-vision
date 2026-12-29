@@ -750,6 +750,7 @@ def test_the_video_link_pane_wiring() -> None:
     assert "children: 'Watch'" in row
     assert "toEmbedUrl(linkDraft)" in pane
     # direct media play in a <video> with native controls; everything else uses an iframe
+    # (YouTube embeds use a <webview> — see test_youtube_embed_host.py)
     assert "isDirectMedia(linkPlayerUrl)" in pane
     assert "jsx('video'" in pane and "controls: true" in pane
     assert "ref: linkFrameRef" in pane

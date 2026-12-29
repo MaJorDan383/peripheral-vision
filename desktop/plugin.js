@@ -67,6 +67,13 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { jsx, jsxs } from 'react/jsx-runtime'
 
 const ID = 'peripheral-vision'
+// User-Agent for the YouTube player webview: Electron's default UA ("... Electron/...")
+// trips Google's "this browser or app may not be secure" wall on sign-in pages and bot
+// checks on the player itself. A clean Chrome UA with Electron's real Chrome major
+// version keeps rendering/sign-in behavior identical to a normal browser tab.
+const WEBVIEW_UA =
+  'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) ' +
+  `Chrome/${(typeof process !== 'undefined' && process.versions && process.versions.chrome) || '136'}.0.0.0 Safari/537.36`
 // The registry namespaces a contribution id as `<pluginId>:<localId>`, so the pane
 // registered below is reachable as `peripheral-vision:pane`.
 const PANE_ID = `${ID}:pane`
@@ -1280,6 +1287,9 @@ function PeripheralVisionPane({ ctx }) {
   // mounts at once so its rect can be measured BEFORE /start — the watch must only ever get
   // the player's own rect, never a guessed one (the page body = the rest of the Hermes window).
   const [linkStarting, setLinkStarting] = useState(false)
+  // Bumped to force a remount of the YouTube player webview ("Back to video", recovery from
+  // a crashed guest) — a webview ignores `src` changes after the first mount unless remounted.
+  const [linkPlayerNonce, setLinkPlayerNonce] = useState(0)
   const linkFrameRef = useRef(null)
   // The player URL to bring back when a window hidden by minimize becomes visible again.
   const linkResumeRef = useRef('')
@@ -1618,6 +1628,15 @@ function PeripheralVisionPane({ ctx }) {
     return null
   }, [linkScreenRect])
 
+  // A YouTube player URL renders as a <webview> (not an <iframe>): the webview is a real
+  // top-level browsing context on its own persistent session ("persist:hermes-embed", the
+  // session Hermes's main process already provisions for embedded players — Referer fixed,
+  // storage persisted). That gives the player's own "Sign in" button a working flow: top-level
+  // navigations (accounts.google.com) are allowed for webviews, and player popups open in the
+  // SAME session, so YouTube reads the sign-in on the next load. An <iframe> can never do
+  // this — Google refuses account sign-in framed inside another page.
+  const isYouTubePlayer = useCallback(url => /^https:\/\/www\.youtube\.com\/embed\//.test(String(url || '')), [])
+
   // Post a video link (or a local-file blob URL) into the running watch.
   // `resolvedUrl` is a pre-resolved embed URL (used by the file-attach path, which skips
   // toEmbedUrl entirely); when omitted, toEmbedUrl(linkDraft) is called instead.
@@ -1634,7 +1653,15 @@ function PeripheralVisionPane({ ctx }) {
     }
     // Resolve YouTube embeds through Hermes's embed host so the iframe gets a proper origin
     // and referer (YouTube otherwise shows white inside a raw cross-origin iframe).
-    if (/^https:\/\/www\.youtube\.com\/embed\//.test(embed) && typeof window.hermesDesktop?.getEmbedHostOrigin === 'function') {
+    // EXCEPTION: the desktop build renders YouTube players as a <webview> (see isYouTubePlayer)
+    // — a real top-level context needs no Referer wrapper, and the wrapper pins the player to
+    // youtube-nocookie.com, whose cookies never see a youtube.com sign-in. Keeping the DIRECT
+    // embed URL here is what lets the player's own Sign in button unlock the video.
+    const isYouTubeEmbed = /^https:\/\/www\.youtube\.com\/embed\//.test(embed)
+    // The webview path runs on the desktop build only, where window.hermesDesktop exists
+    // (the web/browser build has no desktop bridge and keeps the iframe + wrapper).
+    const webviewPlayer = isYouTubeEmbed && typeof window.hermesDesktop !== 'undefined'
+    if (isYouTubeEmbed && !webviewPlayer && typeof window.hermesDesktop?.getEmbedHostOrigin === 'function') {
       try {
         const origin = await window.hermesDesktop.getEmbedHostOrigin()
         if (origin) {
@@ -1767,6 +1794,31 @@ function PeripheralVisionPane({ ctx }) {
   useEffect(() => {
     linkPlayerRef.current = linkPlayerUrl
   }, [linkPlayerUrl])
+  // Sign-in helpers for the YouTube player webview. `openYouTubeSignIn` navigates the SAME
+  // webview (the "persist:hermes-embed" session, where the sign-in must land) to Google's
+  // YouTube sign-in with `continue` pointed back at the player, so returning lands on the
+  // video. `reloadLinkPlayer` re-mounts the player (nonce key) — after signing in, or when
+  // the player is stuck on a consent/bot-check interstitial. The watch's rect is untouched
+  // by both: the element keeps its box and the backend keeps grabbing it.
+  const openYouTubeSignIn = useCallback(() => {
+    const el = linkFrameRef.current
+    if (!el || !el.isConnected) return
+    const here = linkPlayerRef.current
+    const continueUrl = here || 'https://www.youtube.com/'
+    try {
+      el.loadURL(
+        `https://accounts.google.com/ServiceLogin?service=youtube&continue=${encodeURIComponent(continueUrl)}`
+      )
+    } catch {
+      // webview methods can throw if the guest crashed; a remount is the recovery path
+      setLinkPlayerNonce(n => n + 1)
+    }
+  }, [])
+  const reloadLinkPlayer = useCallback(() => {
+    // A nonce change remounts the player with its original src — after signing in, or as
+    // the recovery when the webview is stuck on a consent/bot-check interstitial.
+    setLinkPlayerNonce(n => n + 1)
+  }, [])
   const postLinkRef = useRef(postLink)
   useEffect(() => {
     postLinkRef.current = postLink
@@ -2325,22 +2377,45 @@ function PeripheralVisionPane({ ctx }) {
               className: 'w-full rounded border border-(--ui-stroke-secondary) bg-black',
               style: { aspectRatio: '16 / 9', border: 0 }
             })
-          : jsx('iframe', {
-              ref: linkFrameRef,
-              src: linkPlayerUrl,
-              title: 'Posted video link',
-              // The page is arbitrary third-party content: sandbox it (the players need
-              // scripts, their own storage/origin and Presentation/fullscreen) and grant
-              // only the permissions a video player uses.
-              sandbox: 'allow-same-origin allow-scripts allow-presentation',
-              allow: 'autoplay; encrypted-media; picture-in-picture; fullscreen',
-              allowFullScreen: true,
-              loading: 'lazy',
-              referrerPolicy: 'strict-origin-when-cross-origin',
-              scrolling: 'no',
-              className: 'w-full rounded border border-(--ui-stroke-secondary) bg-black',
-              style: { aspectRatio: '16 / 9', border: 0 }
-            })
+          : isYouTubePlayer(linkPlayerUrl)
+            ? jsx('webview', {
+                ref: linkFrameRef,
+                key: linkPlayerNonce,
+                // The webview is a real top-level browsing context on Hermes's dedicated
+                // persistent embed session ("persist:hermes-embed" — the session the desktop
+                // app itself provisions for embedded players: YouTube Referer fixed,
+                // storage persisted, permissions limited to fullscreen). Top-level context =
+                // the player's own "Sign in" button can navigate to accounts.google.com and
+                // back, and the sign-in persists across reloads and restarts.
+                partition: 'persist:hermes-embed',
+                src: linkPlayerUrl,
+                useragent: WEBVIEW_UA,
+                webpreferences:
+                  'contextIsolation=yes,nodeIntegration=no,sandbox=yes,autoplayPolicy=no-user-gesture-required',
+                // Player popups (Google account chooser etc.) open in the SAME session, so
+                // they see the sign-in too.
+                allowpopups: true,
+                allowFullScreen: true,
+                title: 'Posted video link',
+                className: 'w-full rounded border border-(--ui-stroke-secondary) bg-black',
+                style: { aspectRatio: '16 / 9', border: 0 }
+              })
+            : jsx('iframe', {
+                ref: linkFrameRef,
+                src: linkPlayerUrl,
+                title: 'Posted video link',
+                // The page is arbitrary third-party content: sandbox it (the players need
+                // scripts, their own storage/origin and Presentation/fullscreen) and grant
+                // only the permissions a video player uses.
+                sandbox: 'allow-same-origin allow-scripts allow-presentation',
+                allow: 'autoplay; encrypted-media; picture-in-picture; fullscreen',
+                allowFullScreen: true,
+                loading: 'lazy',
+                referrerPolicy: 'strict-origin-when-cross-origin',
+                scrolling: 'no',
+                className: 'w-full rounded border border-(--ui-stroke-secondary) bg-black',
+                style: { aspectRatio: '16 / 9', border: 0 }
+              })
         : shot
           ? jsx('img', {
               src: shot,
@@ -2348,6 +2423,32 @@ function PeripheralVisionPane({ ctx }) {
               className: 'w-full rounded border border-(--ui-stroke-secondary)'
             })
           : null,
+      // Fallback sign-in affordances for the YouTube webview player: the player's own Sign in
+      // button works (top-level navigation in the webview), but age-gated videos and bot
+      // checks sometimes make it easier to go through YouTube's front door directly. Sign-in
+      // navigates the SAME webview to Google's YouTube login with continue back to the video;
+      // the watch keeps grabbing the same rect throughout and the video resumes on return.
+      isYouTubePlayer(linkPlayerUrl) && (linkWatchRunning || linkStarting)
+        ? jsxs('div', {
+            className: 'flex items-center gap-2 text-xs',
+            children: [
+              jsx('button', {
+                type: 'button',
+                onClick: openYouTubeSignIn,
+                className:
+                  'rounded-md border border-(--ui-stroke-secondary) px-2 py-1 text-xs hover:bg-(--chrome-action-hover)',
+                children: 'Sign in to YouTube'
+              }),
+              jsx('button', {
+                type: 'button',
+                onClick: reloadLinkPlayer,
+                className:
+                  'rounded-md border border-(--ui-stroke-secondary) px-2 py-1 text-xs hover:bg-(--chrome-action-hover)',
+                children: 'Back to video'
+              })
+            ]
+          })
+        : null,
       visionRoute.source === 'auxiliary' &&
           visionRoute.active_model &&
           visionRoute.active_supports_vision === false
