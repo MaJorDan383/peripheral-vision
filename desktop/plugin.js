@@ -1656,7 +1656,7 @@ function PeripheralVisionPane({ ctx }) {
   // embed URL instead. Both forms collapse to the same player.
   const directYouTubeEmbed = useCallback(url => {
     const s = String(url || '')
-    const m = /^http:\/\/(?:127\.0\.0\.1|localhost):\d+\/youtube\/([^/?#]+)(\?[^#]*)?$/.exec(s)
+    const m = /^https?:\/\/(?:127\.0\.0\.1|localhost|::1):\d+\/youtube\/([^/?#]+)(\?[^#]*)?$/.exec(s)
     if (!m) return s
     return `https://www.youtube.com/embed/${encodeURIComponent(decodeURIComponent(m[1]))}${m[2] || ''}`
   }, [])
@@ -2417,7 +2417,7 @@ function PeripheralVisionPane({ ctx }) {
                 // (without it the app's session injects Referer: youtube.com → Error 152).
                 httpreferrer: WEBVIEW_REFERRER,
                 webpreferences:
-                  'contextIsolation=yes,nodeIntegration=no,sandbox=yes,autoplayPolicy=no-user-gesture-required',
+                  'contextIsolation=yes,nodeIntegration=no,sandbox=yes',
                 // Player popups (Google account chooser etc.) open in the SAME session, so
                 // they see the sign-in too.
                 allowpopups: true,
@@ -2458,20 +2458,24 @@ function PeripheralVisionPane({ ctx }) {
         ? jsxs('div', {
             className: 'flex items-center gap-2 text-xs',
             children: [
-              jsx('button', {
-                type: 'button',
-                onClick: openYouTubeSignIn,
-                className:
-                  'rounded-md border border-(--ui-stroke-secondary) px-2 py-1 text-xs hover:bg-(--chrome-action-hover)',
-                children: 'Sign in to YouTube'
-              }),
-              jsx('button', {
-                type: 'button',
-                onClick: reloadLinkPlayer,
-                className:
-                  'rounded-md border border-(--ui-stroke-secondary) px-2 py-1 text-xs hover:bg-(--chrome-action-hover)',
-                children: 'Back to video'
-              })
+              !linkSignIn
+                ? jsx('button', {
+                    type: 'button',
+                    onClick: openYouTubeSignIn,
+                    className:
+                      'rounded-md border border-(--ui-stroke-secondary) px-2 py-1 text-xs hover:bg-(--chrome-action-hover)',
+                    children: 'Sign in to YouTube'
+                  })
+                : null,
+              linkSignIn
+                ? jsx('button', {
+                    type: 'button',
+                    onClick: reloadLinkPlayer,
+                    className:
+                      'rounded-md border border-(--ui-stroke-secondary) px-2 py-1 text-xs hover:bg-(--chrome-action-hover)',
+                    children: 'Back to video'
+                  })
+                : null
             ]
           })
         : null,
