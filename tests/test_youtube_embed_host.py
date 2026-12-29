@@ -57,3 +57,7 @@ def test_youtube_player_is_a_webview_on_the_embed_session() -> None:
     # explicit sign-in affordances beside the player
     assert "openYouTubeSignIn" in source and "reloadLinkPlayer" in source
     assert "children: 'Sign in to YouTube'" in source
+    # legacy embed-host wrapper links (http://127.0.0.1:<port>/youtube/<id>) unwrap to the
+    # direct embed so an already-stored watch also gets the top-level webview player
+    assert "directYouTubeEmbed" in source
+    assert "https://www.youtube.com/embed/" in source

@@ -1288,8 +1288,11 @@ function PeripheralVisionPane({ ctx }) {
   // the player's own rect, never a guessed one (the page body = the rest of the Hermes window).
   const [linkStarting, setLinkStarting] = useState(false)
   // Bumped to force a remount of the YouTube player webview ("Back to video", recovery from
-  // a crashed guest) — a webview ignores `src` changes after the first mount unless remounted.
+  // a crashed guest) — a webview reads `src` at attach time, so navigation is done by
+  // remounting, not by changing the attribute.
   const [linkPlayerNonce, setLinkPlayerNonce] = useState(0)
+  // True while the YouTube webview is showing Google's sign-in page instead of the player.
+  const [linkSignIn, setLinkSignIn] = useState(false)
   const linkFrameRef = useRef(null)
   // The player URL to bring back when a window hidden by minimize becomes visible again.
   const linkResumeRef = useRef('')
@@ -1636,6 +1639,16 @@ function PeripheralVisionPane({ ctx }) {
   // SAME session, so YouTube reads the sign-in on the next load. An <iframe> can never do
   // this — Google refuses account sign-in framed inside another page.
   const isYouTubePlayer = useCallback(url => /^https:\/\/www\.youtube\.com\/embed\//.test(String(url || '')), [])
+  // A watch recorded BEFORE the webview switch has its link as the desktop app's embed-host
+  // wrapper (http://127.0.0.1:<port>/youtube/<id>?…). The wrapper page iframes the player,
+  // which would put sign-in right back inside a frame — so the webview loads the direct
+  // embed URL instead. Both forms collapse to the same player.
+  const directYouTubeEmbed = useCallback(url => {
+    const s = String(url || '')
+    const m = /^http:\/\/(?:127\.0\.0\.1|localhost):\d+\/youtube\/([^/?#]+)(\?[^#]*)?$/.exec(s)
+    if (!m) return s
+    return `https://www.youtube.com/embed/${encodeURIComponent(decodeURIComponent(m[1]))}${m[2] || ''}`
+  }, [])
 
   // Post a video link (or a local-file blob URL) into the running watch.
   // `resolvedUrl` is a pre-resolved embed URL (used by the file-attach path, which skips
@@ -1680,6 +1693,7 @@ function PeripheralVisionPane({ ctx }) {
     setError('')
     setLinkStarting(true)
     setLinkUrl(embed)
+    setLinkSignIn(false)
     try {
       await pushSelection(sourceId)
       // Measure the mounted player before starting: the watch grabs exactly this rect, so
@@ -1756,6 +1770,10 @@ function PeripheralVisionPane({ ctx }) {
   // /status reports for the running watch, so the same player comes back at the rect.
   const linkPlayerUrl =
     linkUrl || (linkWatchRunning ? String((data.source && data.source.link) || '') : '')
+  // The URL the webview actually loads: a legacy embed-host wrapper link is unwrapped to the
+  // direct YouTube embed so the player always runs top-level (never nested in a frame — the
+  // frame is what blocks sign-in).
+  const linkPlayerSrc = directYouTubeEmbed(linkPlayerUrl)
   // The player mounts the moment a link is posted (linkStarting) so its rect can be measured
   // before /start; once /status reports the link watch running, running keeps it mounted.
   useEffect(() => {
@@ -1792,33 +1810,26 @@ function PeripheralVisionPane({ ctx }) {
   }, [data.source, linkWatchRunning])
   const linkPlayerRef = useRef('')
   useEffect(() => {
-    linkPlayerRef.current = linkPlayerUrl
-  }, [linkPlayerUrl])
-  // Sign-in helpers for the YouTube player webview. `openYouTubeSignIn` navigates the SAME
-  // webview (the "persist:hermes-embed" session, where the sign-in must land) to Google's
-  // YouTube sign-in with `continue` pointed back at the player, so returning lands on the
-  // video. `reloadLinkPlayer` re-mounts the player (nonce key) — after signing in, or when
-  // the player is stuck on a consent/bot-check interstitial. The watch's rect is untouched
-  // by both: the element keeps its box and the backend keeps grabbing it.
+    linkPlayerRef.current = linkPlayerSrc
+  }, [linkPlayerSrc])
+  // Sign-in helpers for the YouTube player webview. `openYouTubeSignIn` switches the webview
+  // src to Google's YouTube sign-in with `continue` pointed back at the player, so returning
+  // lands on the video; `reloadLinkPlayer` switches back to the player (and remounts via the
+  // nonce — also the recovery when the guest is stuck on a consent/bot-check interstitial).
+  // The watch's rect is untouched by both: the element keeps its box and the backend keeps
+  // grabbing it.
   const openYouTubeSignIn = useCallback(() => {
-    const el = linkFrameRef.current
-    if (!el || !el.isConnected) return
-    const here = linkPlayerRef.current
-    const continueUrl = here || 'https://www.youtube.com/'
-    try {
-      el.loadURL(
-        `https://accounts.google.com/ServiceLogin?service=youtube&continue=${encodeURIComponent(continueUrl)}`
-      )
-    } catch {
-      // webview methods can throw if the guest crashed; a remount is the recovery path
-      setLinkPlayerNonce(n => n + 1)
-    }
+    setLinkSignIn(true)
   }, [])
   const reloadLinkPlayer = useCallback(() => {
-    // A nonce change remounts the player with its original src — after signing in, or as
-    // the recovery when the webview is stuck on a consent/bot-check interstitial.
+    setLinkSignIn(false)
     setLinkPlayerNonce(n => n + 1)
   }, [])
+  // The sign-in URL the webview shows while linkSignIn is up (null when showing the player).
+  const linkSignInUrl =
+    linkSignIn && isYouTubePlayer(linkPlayerSrc)
+      ? `https://accounts.google.com/ServiceLogin?service=youtube&continue=${encodeURIComponent(linkPlayerSrc)}`
+      : ''
   const postLinkRef = useRef(postLink)
   useEffect(() => {
     postLinkRef.current = postLink
@@ -2377,10 +2388,12 @@ function PeripheralVisionPane({ ctx }) {
               className: 'w-full rounded border border-(--ui-stroke-secondary) bg-black',
               style: { aspectRatio: '16 / 9', border: 0 }
             })
-          : isYouTubePlayer(linkPlayerUrl)
+          : isYouTubePlayer(linkPlayerSrc)
             ? jsx('webview', {
                 ref: linkFrameRef,
-                key: linkPlayerNonce,
+                // keyed on the source too: a NEW link must remount the guest (a webview
+                // reads `src` at attach time; changing the attribute alone may not navigate)
+                key: `${linkSignInUrl || linkPlayerSrc}#${linkPlayerNonce}`,
                 // The webview is a real top-level browsing context on Hermes's dedicated
                 // persistent embed session ("persist:hermes-embed" — the session the desktop
                 // app itself provisions for embedded players: YouTube Referer fixed,
@@ -2388,14 +2401,13 @@ function PeripheralVisionPane({ ctx }) {
                 // the player's own "Sign in" button can navigate to accounts.google.com and
                 // back, and the sign-in persists across reloads and restarts.
                 partition: 'persist:hermes-embed',
-                src: linkPlayerUrl,
                 useragent: WEBVIEW_UA,
                 webpreferences:
                   'contextIsolation=yes,nodeIntegration=no,sandbox=yes,autoplayPolicy=no-user-gesture-required',
                 // Player popups (Google account chooser etc.) open in the SAME session, so
                 // they see the sign-in too.
                 allowpopups: true,
-                allowFullScreen: true,
+                src: linkSignInUrl || linkPlayerSrc,
                 title: 'Posted video link',
                 className: 'w-full rounded border border-(--ui-stroke-secondary) bg-black',
                 style: { aspectRatio: '16 / 9', border: 0 }
@@ -2428,7 +2440,7 @@ function PeripheralVisionPane({ ctx }) {
       // checks sometimes make it easier to go through YouTube's front door directly. Sign-in
       // navigates the SAME webview to Google's YouTube login with continue back to the video;
       // the watch keeps grabbing the same rect throughout and the video resumes on return.
-      isYouTubePlayer(linkPlayerUrl) && (linkWatchRunning || linkStarting)
+      isYouTubePlayer(linkPlayerSrc) && (linkWatchRunning || linkStarting)
         ? jsxs('div', {
             className: 'flex items-center gap-2 text-xs',
             children: [
