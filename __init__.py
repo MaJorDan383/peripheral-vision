@@ -938,18 +938,20 @@ def on_pre_tool_call(tool_name: str = "", args: Any = None, **_: Any) -> Optiona
     intrinsic to the action loop — blocking them would break UI control. Fail open on any
     internal error so this dedup nudge can never lock out the tool.
 
-    The gate only applies while a Peripheral Vision watch is actively running: with no
-    watch there is no PV snapshot to route to, and blocking computer_use would leave the
-    model without any screenshot path.
+    The gate applies whenever Capture control is Model and the selected scope can provide
+    a Peripheral Vision snapshot. Any Source can list/capture an explicit source without a
+    running watch; Chosen Source needs the watched source, so only that scope fails open when
+    no watch is running.
     """
     try:
         if tool_name != "computer_use":
             return None
         if not model_snapshots_enabled():
             return None
-        # No running watch → no PV snapshot available → let computer_use proceed.
+        scope = model_scope()
         status = _read_status()
-        if not status or not _engine_running(status, _status_mtime()):
+        live = bool(status and _engine_running(status, _status_mtime()))
+        if scope == MODEL_SCOPE_CHOSEN and not live:
             return None
         payload = args if isinstance(args, dict) else {}
         action = str(payload.get("action") or "").strip().lower()
