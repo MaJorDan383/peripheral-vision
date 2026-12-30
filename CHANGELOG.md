@@ -3,6 +3,32 @@
 All notable changes to this plugin. Nothing before the first public release was published, so
 `1.0.0` covers the whole plugin as shipped.
 
+## [2.10.0] - 2026-12-29
+
+### Added
+- **YouTube ads are blocked in the pane's video player.** A posted YouTube link plays in a
+  `<webview>` — a real top-level guest page — and Electron's webview tag lets the host inject
+  into it (`insertCSS` / `executeJavaScript`, re-fired on every `dom-ready`). The pane now
+  injects a small ad-blocker into the player page on every document load (first load, the
+  sign-in round trip, every recovery remount):
+
+  - **CSS** hides the overlay/banner ad containers (`.ytp-ad-overlay-container`,
+    `.ytp-ad-player-overlay-flyout-cta`) — deliberately not the Skip button, which the poller
+    still clicks.
+  - **A 400 ms poller** clicks "Skip" (`.ytp-ad-skip-button-modern` / `.ytp-ad-skip-button` /
+    the container's button) the moment it appears, and for unskippable ads — gated on the
+    player's definitive `.ad-showing` class, so the main video is never seeked by mistake —
+    jumps the ad to its end after a 2 s grace period (`video.currentTime = video.duration`).
+  - No filter lists, no proxy, no extension, nothing to keep updated; the poller is idempotent
+    per document (`window.__pvAdBlock`) and every injection is best-effort — a guest that
+    refuses it plays the video unblocked rather than breaking the player. The watch now sees
+    the video, not the ad.
+
+  4 new tests in `tests/test_youtube_ad_block.py`: the injected script driven for real through
+  node against a mocked DOM and clock (skip clicked, unskippable ad fast-forwarded, never
+  seeks with no ad showing, no stacked pollers on double-inject) plus wiring assertions
+  (514 passed, 1 skipped).
+
 ## [2.9.10] - 2026-12-25
 
 ### Added

@@ -85,6 +85,51 @@ const WEBVIEW_UA = (() => {
 // Setting httpreferrer on the webview gives every request a real embedder origin instead, so
 // the injection never fires and YouTube accepts the embed (error 153 without one).
 const WEBVIEW_REFERRER = 'http://127.0.0.1:9119/'
+// Ad-blocking for the YouTube player webview. The guest is a real YouTube
+// embed, so the pane injects into it the same way a userscript would: CSS
+// hides the overlay/banner ad containers, and a tiny poller clicks "Skip" the
+// moment it appears and jumps unskippable video ads to their end. It is
+// injected on every dom-ready (first load and each sign-in round trip) through
+// the webview's own insertCSS / executeJavaScript host APIs — no filter lists,
+// no proxy, no extension, and nothing to keep updated. Both calls are
+// best-effort: a guest that refuses them simply plays the video unblocked
+// rather than breaking the player.
+const YT_AD_BLOCK_CSS = `
+.ytp-ad-overlay-container,
+.ytp-ad-player-overlay-flyout-cta {
+  display: none !important;
+}
+`
+const YT_AD_BLOCK_JS = `
+(() => {
+  if (window.__pvAdBlock) return
+  window.__pvAdBlock = true
+  let adStart = 0
+  const q = (sel) => document.querySelector(sel)
+  const tick = () => {
+    try {
+      // Click "Skip" the moment it appears — the clean way out of a skippable ad.
+      const btn =
+        q('.ytp-ad-skip-button-modern') ||
+        q('.ytp-ad-skip-button') ||
+        q('.ytp-ad-skip-button-container button')
+      if (btn) { btn.click(); adStart = 0; return }
+      // No skip button: an unskippable ad. Gated on the player's definitive
+      // ad-showing class so the main video is never seeked by mistake, then —
+      // after a short grace period — jump the ad to its end so the video resumes.
+      if (!q('.html5-video-player.ad-showing') && !q('.ad-showing')) { adStart = 0; return }
+      if (!adStart) adStart = Date.now()
+      if (Date.now() - adStart > 2000) {
+        const v = q('video.html5-main-video')
+        if (v && isFinite(v.duration) && v.duration > 0) v.currentTime = v.duration
+        adStart = 0
+      }
+    } catch (e) {}
+  }
+  setInterval(tick, 400)
+  tick()
+})()
+`
 // The registry namespaces a contribution id as `<pluginId>:<localId>`, so the pane
 // registered below is reachable as `peripheral-vision:pane`.
 const PANE_ID = `${ID}:pane`
@@ -1841,6 +1886,41 @@ function PeripheralVisionPane({ ctx }) {
     linkSignIn && isYouTubePlayer(linkPlayerSrc)
       ? `https://accounts.google.com/ServiceLogin?service=youtube&continue=${encodeURIComponent(linkPlayerSrc)}`
       : ''
+  // Ad-block the YouTube player webview. The webview is a fresh guest on every
+  // remount (its key changes with the source, the sign-in round trip and the
+  // recovery nonce), so this effect re-runs and re-attaches to the new element;
+  // each dom-ready gets the ad-hiding CSS and the skip/fast-forward poller
+  // injected through the webview's own insertCSS / executeJavaScript host APIs.
+  // Both are best-effort — a guest that refuses them plays the video unblocked
+  // rather than breaking — and the poller guards itself with window.__pvAdBlock,
+  // so a double-inject (dom-ready plus the catch-up call below) is a no-op.
+  useEffect(() => {
+    if (!linkPlayerMounted || !isYouTubePlayer(linkPlayerSrc)) return undefined
+    const el = linkFrameRef.current
+    if (!el || typeof el.insertCSS !== 'function' || typeof el.executeJavaScript !== 'function') {
+      return undefined
+    }
+    const inject = () => {
+      try {
+        const css = el.insertCSS(YT_AD_BLOCK_CSS)
+        if (css && typeof css.catch === 'function') css.catch(() => {})
+      } catch (err) {
+        // guest not ready / refused — the dom-ready handler retries
+      }
+      try {
+        const js = el.executeJavaScript(YT_AD_BLOCK_JS)
+        if (js && typeof js.catch === 'function') js.catch(() => {})
+      } catch (err) {
+        // guest not ready / refused — the dom-ready handler retries
+      }
+    }
+    const onReady = () => inject()
+    el.addEventListener('dom-ready', onReady)
+    // Catch-up for a remount over an already-loaded guest, where dom-ready may
+    // have fired before this effect attached.
+    inject()
+    return () => el.removeEventListener('dom-ready', onReady)
+  }, [isYouTubePlayer, linkPlayerMounted, linkPlayerNonce, linkPlayerSrc, linkSignInUrl])
   const postLinkRef = useRef(postLink)
   useEffect(() => {
     postLinkRef.current = postLink
